@@ -1,0 +1,707 @@
+package com.example.overlay
+
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.SweepGradient
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
+import android.os.IBinder
+import android.provider.Settings
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.data.AppTab
+import com.example.data.PetalKitDatabase
+import com.example.data.PetalKitRepository
+import com.example.data.PreferencesStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.sin
+
+object FloatingBubbleController {
+    const val EXTRA_OPEN_TAB = "extra_open_tab"
+    const val ACTION_STOP = "com.example.action.STOP_BUBBLE"
+
+    private val _isRunning = MutableStateFlow(false)
+    val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+    internal fun setRunning(running: Boolean) {
+        _isRunning.value = running
+    }
+
+    fun canDrawOverlays(context: Context): Boolean =
+        Settings.canDrawOverlays(context)
+
+    fun openOverlayPermissionSettings(context: Context) {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                context.startActivity(
+                    Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {
+                Toast.makeText(context, "Open Settings → Display over other apps", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun start(context: Context): Boolean {
+        if (!canDrawOverlays(context)) return false
+        val intent = Intent(context, FloatingBubbleService::class.java)
+        try {
+            ContextCompat.startForegroundService(context, intent)
+            return true
+        } catch (_: Exception) {
+            return false
+        }
+    }
+
+    fun stop(context: Context) {
+        context.stopService(Intent(context, FloatingBubbleService::class.java))
+        _isRunning.value = false
+    }
+}
+
+class FloatingBubbleService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var windowManager: WindowManager
+    private lateinit var repository: PetalKitRepository
+
+    private var anchorContainer: FrameLayout? = null
+    private var anchorParams: WindowManager.LayoutParams? = null
+    private var menuContainer: LinearLayout? = null
+    private var menuParams: WindowManager.LayoutParams? = null
+    private var anchorBubble: Bubble3DView? = null
+
+    private var isExpanded = false
+    private var floatAnimator: ValueAnimator? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        repository = PetalKitRepository(
+            PetalKitDatabase.getInstance(applicationContext),
+            PreferencesStore(applicationContext)
+        )
+        startForegroundWithNotification()
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return
+        }
+        createAnchorBubble()
+        FloatingBubbleController.setRunning(true)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == FloatingBubbleController.ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (anchorContainer == null) {
+            createAnchorBubble()
+        }
+        FloatingBubbleController.setRunning(true)
+        return START_STICKY
+    }
+
+    private fun startForegroundWithNotification() {
+        val channelId = "petalkit_bubble_service"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channel = NotificationChannel(
+                channelId,
+                "Floating 3D Bubble",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Keeps your wiwi's 3D quick bubble visible over other apps"
+                setShowBadge(false)
+            }
+            manager.createNotificationChannel(channel)
+        }
+
+        val openPending = PendingIntent.getActivity(
+            this,
+            5101,
+            Intent(this, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            ),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val stopPending = PendingIntent.getService(
+            this,
+            5102,
+            Intent(this, FloatingBubbleService::class.java).apply {
+                action = FloatingBubbleController.ACTION_STOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification: Notification = NotificationCompat.Builder(this, channelId)
+            .setSmallIcon(R.drawable.ic_notif_petal)
+            .setContentTitle("wiwi's 3D Bubble active")
+            .setContentText("Tap your floating bubble anytime for water or speech")
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(openPending)
+            .addAction(0, "Hide Bubble", stopPending)
+            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                5100,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(5100, notification)
+        }
+    }
+
+    private fun overlayWindowType(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun createAnchorBubble() {
+        val bubbleSizePx = dp(68)
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+
+        val params = WindowManager.LayoutParams(
+            bubbleSizePx,
+            bubbleSizePx,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = screenW - bubbleSizePx - dp(10)
+            y = (screenH * 0.42f).toInt()
+        }
+
+        val container = FrameLayout(this)
+        val bubbleView = Bubble3DView(
+            context = this,
+            tintMain = Color.parseColor("#EEA6B9"),
+            tintSecondary = Color.parseColor("#9AC3D9"),
+            tintRim = Color.parseColor("#93B652"),
+            symbol = BubbleSymbol.PETAL
+        ).apply {
+            layoutParams = FrameLayout.LayoutParams(bubbleSizePx, bubbleSizePx)
+        }
+        container.addView(bubbleView)
+
+        var initialX = 0
+        var initialY = 0
+        var touchX = 0f
+        var touchY = 0f
+        var moved = false
+
+        container.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    initialX = params.x
+                    initialY = params.y
+                    touchX = event.rawX
+                    touchY = event.rawY
+                    moved = false
+                    bubbleView.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).start()
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - touchX).toInt()
+                    val dy = (event.rawY - touchY).toInt()
+                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
+                        moved = true
+                        if (isExpanded) collapseMenu()
+                    }
+                    params.x = (initialX + dx).coerceIn(0, screenW - bubbleSizePx)
+                    params.y = (initialY + dy).coerceIn(dp(24), screenH - bubbleSizePx - dp(40))
+                    runCatching { windowManager.updateViewLayout(container, params) }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    bubbleView.animate().scaleX(1f).scaleY(1f)
+                        .setInterpolator(OvershootInterpolator(2.2f))
+                        .setDuration(220)
+                        .start()
+                    if (!moved) {
+                        toggleMenu()
+                    } else {
+                        snapToNearestEdge(params, container, bubbleSizePx, screenW)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        // Gentle breathing/floating 3D sheen bob
+        floatAnimator = ValueAnimator.ofFloat(0f, (Math.PI * 2).toFloat()).apply {
+            duration = 3800L
+            repeatCount = ValueAnimator.INFINITE
+            addUpdateListener { anim ->
+                val phase = anim.animatedValue as Float
+                bubbleView.sheenPhase = phase
+                bubbleView.translationY = sin(phase.toDouble()).toFloat() * dp(2.2f)
+                bubbleView.invalidate()
+            }
+            start()
+        }
+
+        anchorBubble = bubbleView
+        anchorContainer = container
+        anchorParams = params
+        runCatching { windowManager.addView(container, params) }
+    }
+
+    private fun snapToNearestEdge(
+        params: WindowManager.LayoutParams,
+        container: View,
+        bubbleSizePx: Int,
+        screenW: Int
+    ) {
+        val margin = dp(8)
+        val targetX = if (params.x + bubbleSizePx / 2 > screenW / 2) {
+            screenW - bubbleSizePx - margin
+        } else {
+            margin
+        }
+        ValueAnimator.ofInt(params.x, targetX).apply {
+            duration = 260L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                params.x = it.animatedValue as Int
+                runCatching { windowManager.updateViewLayout(container, params) }
+            }
+            start()
+        }
+    }
+
+    private fun toggleMenu() {
+        if (isExpanded) collapseMenu() else expandMenu()
+    }
+
+    private fun expandMenu() {
+        val aParams = anchorParams ?: return
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+        val onRight = aParams.x + dp(34) > screenW / 2
+
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (onRight) Gravity.END else Gravity.START
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+
+        val items = listOf(
+            Triple("+250 ml Water", BubbleSymbol.DROP, Color.parseColor("#9AC3D9")) to {
+                logWaterFromOverlay(250)
+                collapseMenu()
+            },
+            Triple("Speech Studio", BubbleSymbol.MIC, Color.parseColor("#EEA6B9")) to {
+                openAppTab(AppTab.VOICE)
+                collapseMenu()
+            },
+            Triple("Reminders", BubbleSymbol.BELL, Color.parseColor("#F1AE5D")) to {
+                openAppTab(AppTab.REMINDERS)
+                collapseMenu()
+            },
+            Triple("Open wiwi's", BubbleSymbol.HOME, Color.parseColor("#93B652")) to {
+                openAppTab(AppTab.HOME)
+                collapseMenu()
+            },
+            Triple("Hide Bubble", BubbleSymbol.CLOSE, Color.parseColor("#C9B8AA")) to {
+                serviceScope.launch {
+                    repository.preferencesStore.setShowMiniBubbles(false)
+                }
+                stopSelf()
+            }
+        )
+
+        items.forEachIndexed { idx, (spec, action) ->
+            val (label, symbol, mainColor) = spec
+            val row = build3DMenuRow(label, symbol, mainColor, onRight) { action() }
+            row.alpha = 0f
+            row.scaleX = 0.72f
+            row.scaleY = 0.72f
+            column.addView(row)
+            row.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setStartDelay((idx * 32).toLong())
+                .setDuration(210L)
+                .setInterpolator(OvershootInterpolator(1.6f))
+                .start()
+        }
+
+        val estimatedMenuHeight = dp(5 * 56 + 12)
+        val menuY = (aParams.y - estimatedMenuHeight + dp(4)).let { candidate ->
+            if (candidate < dp(48)) (aParams.y + dp(72)).coerceAtMost(screenH - estimatedMenuHeight - dp(24))
+            else candidate
+        }
+
+        val mParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = if (onRight) Gravity.TOP or Gravity.END else Gravity.TOP or Gravity.START
+            x = dp(14)
+            y = menuY.coerceAtLeast(dp(32))
+        }
+
+        menuContainer = column
+        menuParams = mParams
+        isExpanded = true
+        anchorBubble?.symbol = BubbleSymbol.CLOSE
+        anchorBubble?.invalidate()
+        runCatching { windowManager.addView(column, mParams) }
+    }
+
+    private fun build3DMenuRow(
+        label: String,
+        symbol: BubbleSymbol,
+        tintColor: Int,
+        alignRight: Boolean,
+        onClick: () -> Unit
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(3), dp(4), dp(3))
+            setOnClickListener { onClick() }
+        }
+
+        val pill = TextView(this).apply {
+            text = label
+            setTextColor(Color.parseColor("#423A33"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = dp(20).toFloat()
+                setColor(Color.parseColor("#F4FAF6EC"))
+                setStroke(dp(1), Color.parseColor("#667D6B5D"))
+            }
+            elevation = dp(4).toFloat()
+        }
+
+        val orb = Bubble3DView(
+            context = this,
+            tintMain = tintColor,
+            tintSecondary = Color.parseColor("#FAF6EC"),
+            tintRim = Color.WHITE,
+            symbol = symbol
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                if (alignRight) leftMargin = dp(6) else rightMargin = dp(6)
+            }
+        }
+
+        if (alignRight) {
+            row.addView(pill)
+            row.addView(orb)
+        } else {
+            row.addView(orb)
+            row.addView(pill)
+        }
+        return row
+    }
+
+    private fun collapseMenu() {
+        menuContainer?.let { runCatching { windowManager.removeView(it) } }
+        menuContainer = null
+        menuParams = null
+        isExpanded = false
+        anchorBubble?.symbol = BubbleSymbol.PETAL
+        anchorBubble?.invalidate()
+    }
+
+    private fun logWaterFromOverlay(amountMl: Int) {
+        serviceScope.launch {
+            repository.addWaterLog(amountMl)
+        }
+        Toast.makeText(applicationContext, "+${amountMl} ml logged to wiwi's", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openAppTab(tab: AppTab) {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(FloatingBubbleController.EXTRA_OPEN_TAB, tab.name)
+        }
+        startActivity(intent)
+    }
+
+    override fun onDestroy() {
+        floatAnimator?.cancel()
+        collapseMenu()
+        anchorContainer?.let { runCatching { windowManager.removeView(it) } }
+        anchorContainer = null
+        anchorBubble = null
+        serviceScope.cancel()
+        FloatingBubbleController.setRunning(false)
+        super.onDestroy()
+    }
+
+    private fun dp(value: Int): Int =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            resources.displayMetrics
+        ).toInt()
+
+    private fun dp(value: Float): Float =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value,
+            resources.displayMetrics
+        )
+}
+
+enum class BubbleSymbol { PETAL, DROP, MIC, BELL, HOME, CLOSE }
+
+/**
+ * Custom hardware-accelerated 3D iridescent glass/soap bubble view.
+ */
+class Bubble3DView(
+    context: Context,
+    private val tintMain: Int,
+    private val tintSecondary: Int,
+    private val tintRim: Int,
+    var symbol: BubbleSymbol = BubbleSymbol.PETAL
+) : View(context) {
+
+    var sheenPhase: Float = 0f
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#423A33")
+        style = Paint.Style.FILL
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val rect = RectF()
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val cx = w / 2f
+        val cy = h / 2f - w * 0.03f
+        val r = (minOf(w, h) / 2f) * 0.78f
+        if (r <= 2f) return
+
+        // 1. Soft 3D contact shadow beneath the sphere
+        paint.shader = RadialGradient(
+            cx, cy + r * 0.92f, r * 0.85f,
+            intArrayOf(Color.argb(72, 66, 58, 51), Color.TRANSPARENT),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawOval(cx - r * 0.72f, cy + r * 0.72f, cx + r * 0.72f, cy + r * 1.12f, paint)
+
+        // 2. Main 3D glass sphere body (off-center radial gradient creates real depth)
+        paint.shader = RadialGradient(
+            cx - r * 0.30f, cy - r * 0.34f, r * 1.38f,
+            intArrayOf(
+                Color.argb(242, 255, 253, 249),
+                withAlpha(tintMain, 198),
+                withAlpha(tintSecondary, 215),
+                withAlpha(darken(tintMain, 0.78f), 232)
+            ),
+            floatArrayOf(0f, 0.42f, 0.78f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx, cy, r, paint)
+
+        // 3. Subtle iridescent rainbow rim sweep
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = r * 0.10f
+        paint.shader = SweepGradient(
+            cx, cy,
+            intArrayOf(
+                withAlpha(Color.WHITE, 185),
+                withAlpha(tintMain, 140),
+                withAlpha(tintSecondary, 155),
+                withAlpha(tintRim, 130),
+                withAlpha(Color.WHITE, 185)
+            ),
+            null
+        )
+        canvas.drawCircle(cx, cy, r - paint.strokeWidth * 0.5f, paint)
+        paint.style = Paint.Style.FILL
+        paint.shader = null
+
+        // 4. Inner caustic bounce glow along the bottom curve
+        paint.shader = RadialGradient(
+            cx + r * 0.18f, cy + r * 0.52f, r * 0.55f,
+            intArrayOf(Color.argb(145, 255, 255, 255), Color.TRANSPARENT),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx + r * 0.14f, cy + r * 0.42f, r * 0.45f, paint)
+        paint.shader = null
+
+        // 5. Crisp 3D top-left glossy specular highlight
+        val wobble = sin(sheenPhase.toDouble()).toFloat() * r * 0.03f
+        paint.color = Color.argb(230, 255, 255, 255)
+        canvas.save()
+        canvas.rotate(-34f, cx - r * 0.34f, cy - r * 0.40f + wobble)
+        rect.set(
+            cx - r * 0.56f, cy - r * 0.55f + wobble,
+            cx - r * 0.12f, cy - r * 0.28f + wobble
+        )
+        canvas.drawOval(rect, paint)
+        canvas.restore()
+
+        // Secondary crisp sparkle dot
+        paint.color = Color.argb(215, 255, 255, 255)
+        canvas.drawCircle(cx - r * 0.12f, cy - r * 0.56f, r * 0.075f, paint)
+
+        // 6. Center crisp pastel icon
+        drawSymbol(canvas, cx, cy, r * 0.40f)
+    }
+
+    private fun drawSymbol(canvas: Canvas, cx: Float, cy: Float, s: Float) {
+        iconPaint.color = Color.parseColor("#423A33")
+        iconPaint.style = Paint.Style.FILL
+        when (symbol) {
+            BubbleSymbol.PETAL -> {
+                val pColor = Color.argb(215, 255, 255, 255)
+                iconPaint.color = pColor
+                for (i in 0 until 5) {
+                    canvas.save()
+                    canvas.rotate(i * 72f, cx, cy)
+                    canvas.drawCircle(cx, cy - s * 0.56f, s * 0.42f, iconPaint)
+                    canvas.restore()
+                }
+                iconPaint.color = Color.parseColor("#F1AE5D")
+                canvas.drawCircle(cx, cy, s * 0.32f, iconPaint)
+            }
+            BubbleSymbol.DROP -> {
+                val path = android.graphics.Path().apply {
+                    moveTo(cx, cy - s * 0.95f)
+                    cubicTo(cx + s * 0.85f, cy + s * 0.05f, cx + s * 0.72f, cy + s * 0.92f, cx, cy + s * 0.92f)
+                    cubicTo(cx - s * 0.72f, cy + s * 0.92f, cx - s * 0.85f, cy + s * 0.05f, cx, cy - s * 0.95f)
+                    close()
+                }
+                iconPaint.color = Color.parseColor("#35647D")
+                canvas.drawPath(path, iconPaint)
+            }
+            BubbleSymbol.MIC -> {
+                iconPaint.color = Color.parseColor("#A94D6A")
+                rect.set(cx - s * 0.38f, cy - s * 0.88f, cx + s * 0.38f, cy + s * 0.22f)
+                canvas.drawRoundRect(rect, s * 0.38f, s * 0.38f, iconPaint)
+                iconPaint.style = Paint.Style.STROKE
+                iconPaint.strokeWidth = s * 0.16f
+                rect.set(cx - s * 0.62f, cy - s * 0.22f, cx + s * 0.62f, cy + s * 0.56f)
+                canvas.drawArc(rect, 0f, 180f, false, iconPaint)
+                canvas.drawLine(cx, cy + s * 0.56f, cx, cy + s * 0.92f, iconPaint)
+                canvas.drawLine(cx - s * 0.34f, cy + s * 0.92f, cx + s * 0.34f, cy + s * 0.92f, iconPaint)
+            }
+            BubbleSymbol.BELL -> {
+                iconPaint.color = Color.parseColor("#8E5516")
+                val path = android.graphics.Path().apply {
+                    moveTo(cx, cy - s * 0.85f)
+                    cubicTo(cx + s * 0.65f, cy - s * 0.65f, cx + s * 0.65f, cy + s * 0.25f, cx + s * 0.82f, cy + s * 0.52f)
+                    lineTo(cx - s * 0.82f, cy + s * 0.52f)
+                    cubicTo(cx - s * 0.65f, cy + s * 0.25f, cx - s * 0.65f, cy - s * 0.65f, cx, cy - s * 0.85f)
+                    close()
+                }
+                canvas.drawPath(path, iconPaint)
+                canvas.drawCircle(cx, cy + s * 0.72f, s * 0.20f, iconPaint)
+            }
+            BubbleSymbol.HOME -> {
+                iconPaint.color = Color.parseColor("#4E6B22")
+                val path = android.graphics.Path().apply {
+                    moveTo(cx, cy - s * 0.82f)
+                    lineTo(cx + s * 0.85f, cy - s * 0.05f)
+                    lineTo(cx + s * 0.6f, cy - s * 0.05f)
+                    lineTo(cx + s * 0.6f, cy + s * 0.78f)
+                    lineTo(cx - s * 0.6f, cy + s * 0.78f)
+                    lineTo(cx - s * 0.6f, cy - s * 0.05f)
+                    lineTo(cx - s * 0.85f, cy - s * 0.05f)
+                    close()
+                }
+                canvas.drawPath(path, iconPaint)
+            }
+            BubbleSymbol.CLOSE -> {
+                iconPaint.color = Color.parseColor("#423A33")
+                iconPaint.style = Paint.Style.STROKE
+                iconPaint.strokeWidth = s * 0.22f
+                canvas.drawLine(cx - s * 0.52f, cy - s * 0.52f, cx + s * 0.52f, cy + s * 0.52f, iconPaint)
+                canvas.drawLine(cx + s * 0.52f, cy - s * 0.52f, cx - s * 0.52f, cy + s * 0.52f, iconPaint)
+            }
+        }
+    }
+
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+
+    private fun darken(color: Int, factor: Float): Int =
+        Color.rgb(
+            (Color.red(color) * factor).toInt().coerceIn(0, 255),
+            (Color.green(color) * factor).toInt().coerceIn(0, 255),
+            (Color.blue(color) * factor).toInt().coerceIn(0, 255)
+        )
+}

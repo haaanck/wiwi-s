@@ -1,0 +1,6 @@
+{
+  "name": "wiwi's",
+  "description": "Cozy offline toolkit with multilingual speech-to-text (English, French, Moroccan Darija), floating 3D bubble, daily water intake tracker, and gentle reminders.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

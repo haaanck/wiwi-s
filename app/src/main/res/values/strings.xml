@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">wiwi\'s</string>
+    <string name="nav_home">Toolkit</string>
+    <string name="nav_voice">Speech</string>
+    <string name="nav_water">Water</string>
+    <string name="nav_reminders">Chimes</string>
+    <string name="offline_ready_badge">Offline Ready</string>
+    <string name="search_placeholder">Search notes, tools, or sips…</string>
+    <string name="voice_title">Speech Studio</string>
+    <string name="voice_subtitle">Offline voice-to-text in English, Français &amp; Darija</string>
+    <string name="water_title">Water Bloom</string>
+    <string name="reminders_title">Gentle Chimes</string>
+    <string name="reminder_channel_name">Water &amp; Toolkit Reminders</string>
+    <string name="reminder_channel_desc">Gentle offline reminders for hydration and your saved toolkit tasks</string>
+    <string name="bubble_toggle_desc">Toggle mini quick-action bubbles</string>
+    <string name="mic_permission_needed">Microphone permission is needed to turn speech into text offline.</string>
+    <string name="notif_permission_needed">Allow notifications so PetalKit can send gentle offline reminders.</string>
+</resources>

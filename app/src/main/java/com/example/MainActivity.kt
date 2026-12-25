@@ -1,0 +1,407 @@
+package com.example
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.AppTab
+import com.example.overlay.FloatingBubbleController
+import com.example.ui.components.CozyBottomNavBar
+import com.example.ui.components.CozyNavRail
+import com.example.ui.components.FloralWallpaperBackground
+import com.example.ui.components.MiniBubblesOverlay
+import com.example.ui.screens.HomeToolkitScreen
+import com.example.ui.screens.RemindersScreen
+import com.example.ui.screens.SpeechStudioScreen
+import com.example.ui.screens.WaterTrackerScreen
+import com.example.ui.theme.CreamCanvas
+import com.example.ui.theme.EspressoInk
+import com.example.ui.theme.MossGreenDeep
+import com.example.ui.theme.PetalKitTheme
+import com.example.ui.theme.PetalPinkDeep
+import com.example.viewmodel.PetalKitViewModel
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var appViewModel: PetalKitViewModel
+    private var pendingOverlayStartAfterPermission = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val app = application as PetalKitApplication
+        val factory = PetalKitViewModel.factory(app, app.container.repository)
+        appViewModel = ViewModelProvider(this, factory)[PetalKitViewModel::class.java]
+
+        handleBubbleIntent(intent)
+
+        setContent {
+            PetalKitTheme(darkTheme = false) {
+                PetalKitApp(
+                    viewModel = appViewModel,
+                    onRequestOverlayPermission = {
+                        pendingOverlayStartAfterPermission = true
+                        FloatingBubbleController.openOverlayPermissionSettings(this)
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleBubbleIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (pendingOverlayStartAfterPermission) {
+            pendingOverlayStartAfterPermission = false
+            if (FloatingBubbleController.canDrawOverlays(this)) {
+                FloatingBubbleController.start(this)
+                appViewModel.setShowMiniBubbles(true)
+                appViewModel.showToast("Floating 3D bubble is now active across apps!")
+            } else {
+                appViewModel.showToast("Overlay permission not enabled — keeping in-app bubble.")
+            }
+        }
+    }
+
+    private fun handleBubbleIntent(intent: Intent?) {
+        val tabName = intent?.getStringExtra(FloatingBubbleController.EXTRA_OPEN_TAB) ?: return
+        val tab = AppTab.entries.firstOrNull { it.name == tabName } ?: return
+        appViewModel.selectTab(tab)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PetalKitApp(
+    viewModel: PetalKitViewModel,
+    onRequestOverlayPermission: () -> Unit
+) {
+    val context = LocalContext.current
+    val state by viewModel.mainState.collectAsStateWithLifecycle()
+    val speechState by viewModel.speechState.collectAsStateWithLifecycle()
+    val isOverlayRunning by FloatingBubbleController.isRunning.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showAddToolSlotDialog by remember { mutableStateOf(false) }
+    var showOverlayPermissionDialog by remember { mutableStateOf(false) }
+
+    // Automatically start the real 3D overlay bubble if user enabled it & already granted permission
+    LaunchedEffect(state.preferences.showMiniBubbles) {
+        if (state.preferences.showMiniBubbles && FloatingBubbleController.canDrawOverlays(context)) {
+            FloatingBubbleController.start(context)
+        } else if (!state.preferences.showMiniBubbles && isOverlayRunning) {
+            FloatingBubbleController.stop(context)
+        }
+    }
+
+    val toggleFloatingBubble: (Boolean) -> Unit = { enable ->
+        if (!enable) {
+            FloatingBubbleController.stop(context)
+            viewModel.setShowMiniBubbles(false)
+            viewModel.showToast("Floating 3D bubble hidden")
+        } else if (FloatingBubbleController.canDrawOverlays(context)) {
+            val started = FloatingBubbleController.start(context)
+            viewModel.setShowMiniBubbles(true)
+            viewModel.showToast(
+                if (started) "3D bubble floats over all apps now"
+                else "Couldn't start overlay bubble on this device"
+            )
+        } else {
+            showOverlayPermissionDialog = true
+        }
+    }
+
+    // Back from secondary tabs returns to Home Toolkit
+    BackHandler(enabled = state.activeTab != AppTab.HOME) {
+        viewModel.selectTab(AppTab.HOME)
+    }
+
+    // Back collapses expanded mini bubbles first
+    BackHandler(enabled = state.bubblesExpanded) {
+        viewModel.collapseBubbles()
+    }
+
+    LaunchedEffect(state.toastMessage) {
+        val message = state.toastMessage
+        if (!message.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
+            viewModel.consumeToast()
+        }
+    }
+
+    FloralWallpaperBackground {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 720.dp
+
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+            ) {
+                if (useRail) {
+                    CozyNavRail(
+                        activeTab = state.activeTab,
+                        onSelectTab = viewModel::selectTab
+                    )
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    AnimatedContent(
+                        targetState = state.activeTab,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "tab_content"
+                    ) { tab ->
+                        when (tab) {
+                            AppTab.HOME -> HomeToolkitScreen(
+                                state = state,
+                                isOverlayBubbleActive = isOverlayRunning,
+                                onOpenTab = viewModel::selectTab,
+                                onQuickSip = { viewModel.logWater(250) },
+                                onToggleFloatingBubble = {
+                                    val currentlyOn = isOverlayRunning ||
+                                        (state.preferences.showMiniBubbles && FloatingBubbleController.canDrawOverlays(context))
+                                    toggleFloatingBubble(!currentlyOn)
+                                },
+                                onOpenTranscript = viewModel::loadTranscriptIntoEditor,
+                                onAddToolSlotRequested = { showAddToolSlotDialog = true },
+                                onUpdateToolSlot = viewModel::updateCustomToolSlot,
+                                onDeleteToolSlot = viewModel::deleteCustomToolSlot
+                            )
+
+                            AppTab.VOICE -> SpeechStudioScreen(
+                                speechState = speechState,
+                                preferences = state.preferences,
+                                transcripts = state.transcripts,
+                                onSelectLanguage = viewModel::selectSpeechLanguage,
+                                onSetArabicVariant = viewModel::setArabicVariant,
+                                onTogglePreferOffline = viewModel::setPreferOfflineSpeech,
+                                onToggleLockLanguage = viewModel::setLockLanguageStrictly,
+                                onToggleSmartPunctuation = viewModel::setSmartPunctuation,
+                                onRefreshPacks = viewModel::refreshOfflinePacks,
+                                onDownloadPack = viewModel::downloadOfflinePack,
+                                onOpenVoiceSettings = viewModel::openVoiceSettings,
+                                onStartOrStopListening = viewModel::startOrStopListening,
+                                onApplyAlternative = viewModel::applyAlternative,
+                                onDraftTitleChange = viewModel::updateDraftTitle,
+                                onDraftTextChange = viewModel::updateDraftText,
+                                onPolishDraft = viewModel::polishDraftNow,
+                                onClearDraft = viewModel::clearDraft,
+                                onSaveTranscript = viewModel::saveCurrentTranscript,
+                                onAttachAudio = viewModel::attachAudioFile,
+                                onDetachAudio = viewModel::detachAudioFile,
+                                onToggleAudioPlayback = viewModel::toggleAudioPlayback,
+                                onClearError = viewModel::clearSpeechError,
+                                onSearchChange = viewModel::setSpeechSearchQuery,
+                                onFilterLanguageChange = viewModel::setSpeechLanguageFilter,
+                                onLoadTranscript = viewModel::loadTranscriptIntoEditor,
+                                onDeleteTranscript = viewModel::deleteTranscript,
+                                onShowMessage = viewModel::showToast
+                            )
+
+                            AppTab.WATER -> WaterTrackerScreen(
+                                state = state,
+                                onLogWater = viewModel::logWater,
+                                onUndoLast = viewModel::undoLastWaterLog,
+                                onDeleteLog = viewModel::deleteWaterLog,
+                                onSetGoal = viewModel::setDailyWaterGoal
+                            )
+
+                            AppTab.REMINDERS -> RemindersScreen(
+                                state = state,
+                                onUpdateWaterReminder = viewModel::setWaterReminderConfig,
+                                onAddCustomReminder = viewModel::addCustomReminder,
+                                onToggleReminder = viewModel::toggleReminder,
+                                onDeleteReminder = viewModel::deleteReminder,
+                                onSendTestReminder = viewModel::sendTestReminder,
+                                onToggleMiniBubbles = toggleFloatingBubble,
+                                onAddToolSlotRequested = { showAddToolSlotDialog = true },
+                                onShowMessage = viewModel::showToast
+                            )
+                        }
+                    }
+
+                    // Bottom nav bar on handheld widths
+                    if (!useRail) {
+                        CozyBottomNavBar(
+                            activeTab = state.activeTab,
+                            onSelectTab = viewModel::selectTab,
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
+
+                    // In-app 3D bubble fallback ONLY when system overlay service is not already showing
+                    if (state.preferences.showMiniBubbles && !isOverlayRunning) {
+                        MiniBubblesOverlay(
+                            expanded = state.bubblesExpanded,
+                            todayWaterMl = state.todayWaterTotalMl,
+                            goalWaterMl = state.preferences.dailyWaterGoalMl,
+                            onToggleExpand = viewModel::toggleBubblesExpanded,
+                            onQuickSip = { viewModel.logWater(250) },
+                            onOpenMic = { viewModel.selectTab(AppTab.VOICE) },
+                            onOpenReminders = { viewModel.selectTab(AppTab.REMINDERS) },
+                            onAddToolIdea = { showAddToolSlotDialog = true }
+                        )
+                    }
+
+                    // Snackbar host floating neatly above the bottom nav bar
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = if (useRail) 20.dp else 86.dp, start = 16.dp, end = 16.dp)
+                    ) { data ->
+                        Snackbar(
+                            snackbarData = data,
+                            containerColor = EspressoInk,
+                            contentColor = CreamCanvas,
+                            shape = RoundedCornerShape(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showOverlayPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = { showOverlayPermissionDialog = false },
+            title = { Text("Enable Floating 3D Bubble", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    "To keep your glossy 3D bubble floating even when you leave wiwi's, Android needs \"Display over other apps\" permission for wiwi's.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showOverlayPermissionDialog = false
+                        onRequestOverlayPermission()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PetalPinkDeep)
+                ) {
+                    Text("Allow Overlay")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOverlayPermissionDialog = false }) {
+                    Text("Not now")
+                }
+            }
+        )
+    }
+
+    if (showAddToolSlotDialog) {
+        var title by remember { mutableStateOf("") }
+        var desc by remember { mutableStateOf("") }
+        var note by remember { mutableStateOf("") }
+        var tint by remember { mutableStateOf("pink") }
+
+        AlertDialog(
+            onDismissRequest = { showAddToolSlotDialog = false },
+            title = { Text("Add Toolkit Slot", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Tool name (e.g. Tea Timer)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = desc,
+                        onValueChange = { desc = it },
+                        label = { Text("What will it do?") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text("Quick scratchpad note (optional)") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("pink" to "Petal", "green" to "Moss", "blue" to "Sky", "marigold" to "Marigold")
+                            .forEach { (key, label) ->
+                                FilterChip(
+                                    selected = tint == key,
+                                    onClick = { tint = key },
+                                    label = { Text(label) }
+                                )
+                            }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (title.isNotBlank()) {
+                            viewModel.addCustomToolSlot(title, desc, tint, note)
+                            showAddToolSlotDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MossGreenDeep)
+                ) {
+                    Text("Add Slot")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddToolSlotDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
