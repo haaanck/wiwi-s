@@ -14,6 +14,9 @@ class PetalKitRepository(
     val allWaterLogs: Flow<List<WaterLogEntity>> = db.waterLogDao().observeAll()
     val reminders: Flow<List<ReminderEntity>> = db.reminderDao().observeAll()
     val customToolSlots: Flow<List<CustomToolSlotEntity>> = db.customToolSlotDao().observeAll()
+    val sleepLogs: Flow<List<SleepLogEntity>> = db.sleepLogDao().observeAll()
+    val checklistItems: Flow<List<ChecklistItemEntity>> = db.checklistDao().observeAll()
+    val moodEntries: Flow<List<MoodEntryEntity>> = db.moodDao().observeAll()
     val preferences: Flow<AppPreferences> = preferencesStore.preferences
 
     fun todayKey(): String = dayKeyFor(System.currentTimeMillis())
@@ -26,20 +29,29 @@ class PetalKitRepository(
         if (!prefs.hasSeededToolSlots) {
             val starterSlots = listOf(
                 CustomToolSlotEntity(
-                    title = "Tea & Pause",
-                    description = "Future tool slot • quick break timer idea",
+                    title = "Daily Reading",
+                    description = "Future tool slot • book tracker idea",
                     tintKey = "green",
-                    quickNote = "Idea: add a 5-minute mint tea timer bubble here later."
+                    quickNote = "Idea: log 15 pages each evening before sleep."
                 ),
                 CustomToolSlotEntity(
-                    title = "Grocery List",
-                    description = "Future tool slot • voice-to-list scratchpad",
+                    title = "Expense Note",
+                    description = "Future tool slot • quick pocket budget",
                     tintKey = "marigold",
-                    quickNote = "Tap Speech Studio to dictate items in Darija, French, or English."
+                    quickNote = "Reserve this bubble for quick offline coffee/errand logs."
                 )
             )
             starterSlots.forEach { db.customToolSlotDao().insert(it) }
             preferencesStore.markToolSlotsSeeded()
+        }
+        if (!prefs.hasSeededDemoItems) {
+            db.checklistDao().insert(
+                ChecklistItemEntity(text = "Mint tea leaves", tag = "Groceries")
+            )
+            db.checklistDao().insert(
+                ChecklistItemEntity(text = "Drink a morning glass of water", tag = "Routine")
+            )
+            preferencesStore.markDemoItemsSeeded()
         }
     }
 
@@ -70,4 +82,45 @@ class PetalKitRepository(
         db.customToolSlotDao().update(entity)
 
     suspend fun deleteCustomToolSlot(id: Long) = db.customToolSlotDao().deleteById(id)
+
+    suspend fun addSleepLog(
+        bedTimeMs: Long,
+        wakeTimeMs: Long,
+        quality: Int,
+        note: String
+    ): Long {
+        val durationMin = (((wakeTimeMs - bedTimeMs) / 60_000L).toInt()).coerceIn(15, 16 * 60)
+        return db.sleepLogDao().insert(
+            SleepLogEntity(
+                dayKey = dayKeyFor(wakeTimeMs),
+                bedTimeMs = bedTimeMs,
+                wakeTimeMs = wakeTimeMs,
+                durationMinutes = durationMin,
+                quality = quality.coerceIn(1, 5),
+                note = note.trim()
+            )
+        )
+    }
+
+    suspend fun deleteSleepLog(id: Long) = db.sleepLogDao().deleteById(id)
+
+    suspend fun addChecklistItem(text: String, tag: String): Long =
+        db.checklistDao().insert(ChecklistItemEntity(text = text.trim(), tag = tag.trim().ifBlank { "General" }))
+
+    suspend fun toggleChecklistItem(item: ChecklistItemEntity) =
+        db.checklistDao().update(item.copy(isDone = !item.isDone))
+
+    suspend fun deleteChecklistItem(id: Long) = db.checklistDao().deleteById(id)
+    suspend fun clearCompletedChecklist() = db.checklistDao().clearCompleted()
+
+    suspend fun addMoodEntry(moodKey: String, gratitudeNote: String): Long =
+        db.moodDao().insert(
+            MoodEntryEntity(
+                moodKey = moodKey,
+                gratitudeNote = gratitudeNote.trim(),
+                dayKey = todayKey()
+            )
+        )
+
+    suspend fun deleteMoodEntry(id: Long) = db.moodDao().deleteById(id)
 }

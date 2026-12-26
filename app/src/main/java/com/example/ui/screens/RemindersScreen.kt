@@ -64,19 +64,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.ReminderEntity
 import com.example.reminders.ReminderScheduler
 import com.example.ui.components.FrostedFolderCard
-import com.example.ui.theme.BlushPill
-import com.example.ui.theme.CocoaMuted
-import com.example.ui.theme.EspressoInk
-import com.example.ui.theme.LinenCard
-import com.example.ui.theme.MarigoldDeep
-import com.example.ui.theme.MarigoldSoft
-import com.example.ui.theme.MossGreenDeep
-import com.example.ui.theme.MossGreenSoft
-import com.example.ui.theme.PetalPinkDeep
-import com.example.ui.theme.PetalPinkSoft
-import com.example.ui.theme.SkyMistDeep
-import com.example.ui.theme.SkyMistSoft
-import com.example.ui.theme.WarmIconBorder
+import com.example.ui.theme.LocalPetalPalette
 import com.example.viewmodel.PetalKitMainState
 import com.example.viewmodel.PetalKitViewModel
 
@@ -95,6 +83,7 @@ fun RemindersScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val palette = LocalPetalPalette.current
     var showAddDialog by remember { mutableStateOf(false) }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -128,7 +117,7 @@ fun RemindersScreen(
             item {
                 FrostedFolderCard(
                     modifier = Modifier.fillMaxWidth(),
-                    containerColor = MarigoldSoft.copy(alpha = 0.88f),
+                    containerColor = palette.warmSoft.copy(alpha = 0.88f),
                     contentPadding = 16.dp
                 ) {
                     Row(
@@ -139,13 +128,13 @@ fun RemindersScreen(
                             modifier = Modifier
                                 .size(50.dp)
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(LinenCard),
+                                .background(palette.card),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Filled.NotificationsActive,
                                 contentDescription = null,
-                                tint = MarigoldDeep,
+                                tint = palette.warmAccent,
                                 modifier = Modifier.size(26.dp)
                             )
                         }
@@ -153,12 +142,12 @@ fun RemindersScreen(
                             Text(
                                 text = "Gentle Chimes",
                                 style = MaterialTheme.typography.headlineMedium,
-                                color = EspressoInk
+                                color = palette.ink
                             )
                             Text(
                                 text = "Offline local reminders • no internet needed",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = CocoaMuted
+                                color = palette.inkMuted
                             )
                         }
                     }
@@ -182,17 +171,17 @@ fun RemindersScreen(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(SkyMistSoft),
+                                    .background(palette.tertiarySoft),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Filled.WaterDrop, contentDescription = null, tint = SkyMistDeep)
+                                Icon(Icons.Filled.WaterDrop, contentDescription = null, tint = palette.tertiaryAccent)
                             }
                             Column {
-                                Text("Water Sip Chime", style = MaterialTheme.typography.titleMedium, color = EspressoInk)
+                                Text("Water Sip Chime", style = MaterialTheme.typography.titleMedium, color = palette.ink)
                                 Text(
                                     text = "Every ${PetalKitViewModel.formatInterval(state.preferences.waterReminderIntervalMinutes)}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = CocoaMuted
+                                    color = palette.inkMuted
                                 )
                             }
                         }
@@ -207,7 +196,7 @@ fun RemindersScreen(
                                     onUpdateWaterReminder(false, state.preferences.waterReminderIntervalMinutes)
                                 }
                             },
-                            colors = SwitchDefaults.colors(checkedTrackColor = SkyMistDeep),
+                            colors = SwitchDefaults.colors(checkedTrackColor = palette.tertiaryAccent),
                             modifier = Modifier.testTag("water_reminder_switch")
                         )
                     }
@@ -225,8 +214,8 @@ fun RemindersScreen(
                                 },
                                 label = { Text(PetalKitViewModel.formatInterval(mins)) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = SkyMistSoft,
-                                    selectedLabelColor = SkyMistDeep
+                                    selectedContainerColor = palette.tertiarySoft,
+                                    selectedLabelColor = palette.tertiaryAccent
                                 )
                             )
                         }
@@ -253,11 +242,11 @@ fun RemindersScreen(
                     Text(
                         text = "Custom Reminders (${state.reminders.size})",
                         style = MaterialTheme.typography.titleLarge,
-                        color = EspressoInk
+                        color = palette.ink
                     )
                     Button(
                         onClick = { showAddDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = MarigoldDeep),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.warmAccent),
                         shape = RoundedCornerShape(16.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.testTag("add_reminder_btn")
@@ -273,23 +262,23 @@ fun RemindersScreen(
                 item {
                     FrostedFolderCard(modifier = Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                         Text(
-                            text = "No custom chimes yet. Schedule daily reminders for voice journals, tea breaks, or errands.",
+                            text = "No custom chimes yet. Schedule daily reminders for voice journals, bedtime, or tea breaks.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = CocoaMuted
+                            color = palette.inkMuted
                         )
                     }
                 }
             } else {
                 items(state.reminders, key = { it.id }) { reminder ->
                     val (bg, tint) = when (reminder.category) {
-                        "water" -> SkyMistSoft to SkyMistDeep
-                        "voice" -> PetalPinkSoft to PetalPinkDeep
-                        else -> MossGreenSoft to MossGreenDeep
+                        "water" -> palette.tertiarySoft to palette.tertiaryAccent
+                        "voice" -> palette.primarySoft to palette.primaryAccent
+                        else -> palette.secondarySoft to palette.secondaryAccent
                     }
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = LinenCard.copy(alpha = 0.94f),
-                        border = BorderStroke(1.dp, WarmIconBorder.copy(alpha = 0.2f)),
+                        color = palette.card.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, palette.iconBorder.copy(alpha = 0.2f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -310,19 +299,19 @@ fun RemindersScreen(
                                 Text(
                                     text = reminder.title,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = EspressoInk
+                                    color = palette.ink
                                 )
                                 Text(
                                     text = "${PetalKitViewModel.formatTime(reminder.hour, reminder.minute)} • " +
                                         if (reminder.isDaily) "Daily" else "Once",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = CocoaMuted
+                                    color = palette.inkMuted
                                 )
                                 if (reminder.note.isNotBlank()) {
                                     Text(
                                         text = reminder.note,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = CocoaMuted
+                                        color = palette.inkMuted
                                     )
                                 }
                             }
@@ -335,7 +324,7 @@ fun RemindersScreen(
                                 Icon(
                                     Icons.Filled.DeleteOutline,
                                     contentDescription = "Delete reminder",
-                                    tint = PetalPinkDeep,
+                                    tint = palette.primaryAccent,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -350,7 +339,7 @@ fun RemindersScreen(
                     Text(
                         text = "Toolkit Settings",
                         style = MaterialTheme.typography.titleLarge,
-                        color = EspressoInk
+                        color = palette.ink
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
@@ -367,24 +356,24 @@ fun RemindersScreen(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(PetalPinkSoft),
+                                    .background(palette.primarySoft),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Filled.BubbleChart, contentDescription = null, tint = PetalPinkDeep)
+                                Icon(Icons.Filled.BubbleChart, contentDescription = null, tint = palette.primaryAccent)
                             }
                             Column {
-                                Text("Floating 3D Bubble", style = MaterialTheme.typography.titleSmall, color = EspressoInk)
+                                Text("Floating 3D Bubble", style = MaterialTheme.typography.titleSmall, color = palette.ink)
                                 Text(
                                     "Stays visible outside wiwi's over other apps",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = CocoaMuted
+                                    color = palette.inkMuted
                                 )
                             }
                         }
                         Switch(
                             checked = state.preferences.showMiniBubbles,
                             onCheckedChange = onToggleMiniBubbles,
-                            colors = SwitchDefaults.colors(checkedTrackColor = PetalPinkDeep),
+                            colors = SwitchDefaults.colors(checkedTrackColor = palette.primaryAccent),
                             modifier = Modifier.testTag("settings_bubbles_switch")
                         )
                     }
@@ -441,7 +430,7 @@ fun RemindersScreen(
                             onDec = { hour = (hour + 23) % 24 },
                             onInc = { hour = (hour + 1) % 24 }
                         )
-                        Text(":", style = MaterialTheme.typography.headlineMedium, color = EspressoInk)
+                        Text(":", style = MaterialTheme.typography.headlineMedium, color = palette.ink)
                         TimeStepper(
                             label = "Min",
                             value = minute.toString().padStart(2, '0'),
@@ -458,13 +447,14 @@ fun RemindersScreen(
                         Switch(checked = daily, onCheckedChange = { daily = it })
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("toolkit" to "Toolkit", "water" to "Water", "voice" to "Voice").forEach { (key, lbl) ->
-                            FilterChip(
-                                selected = category == key,
-                                onClick = { category = key },
-                                label = { Text(lbl) }
-                            )
-                        }
+                        listOf("toolkit" to "Toolkit", "water" to "Water", "voice" to "Voice", "sleep" to "Sleep")
+                            .forEach { (key, lbl) ->
+                                FilterChip(
+                                    selected = category == key,
+                                    onClick = { category = key },
+                                    label = { Text(lbl) }
+                                )
+                            }
                     }
                 }
             },
@@ -478,7 +468,7 @@ fun RemindersScreen(
                             showAddDialog = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MarigoldDeep)
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.warmAccent)
                 ) {
                     Text("Save")
                 }
@@ -497,17 +487,18 @@ private fun TimeStepper(
     onDec: () -> Unit,
     onInc: () -> Unit
 ) {
+    val palette = LocalPetalPalette.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = CocoaMuted)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = palette.inkMuted)
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onDec) {
                 Icon(Icons.Filled.Remove, contentDescription = "Decrease $label")
             }
-            Surface(shape = RoundedCornerShape(12.dp), color = BlushPill) {
+            Surface(shape = RoundedCornerShape(12.dp), color = palette.pill) {
                 Text(
                     text = value,
                     style = MaterialTheme.typography.titleLarge,
-                    color = EspressoInk,
+                    color = palette.ink,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )

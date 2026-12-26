@@ -32,27 +32,36 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Forward5
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -63,6 +72,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -101,23 +112,7 @@ import com.example.data.SpeechLanguage
 import com.example.data.TranscriptEntity
 import com.example.ui.components.EspressoSearchPill
 import com.example.ui.components.FrostedFolderCard
-import com.example.ui.theme.BlushPill
-import com.example.ui.theme.CocoaMuted
-import com.example.ui.theme.EspressoInk
-import com.example.ui.theme.LinenCard
-import com.example.ui.theme.Marigold
-import com.example.ui.theme.MarigoldDeep
-import com.example.ui.theme.MarigoldSoft
-import com.example.ui.theme.MossGreen
-import com.example.ui.theme.MossGreenDeep
-import com.example.ui.theme.MossGreenSoft
-import com.example.ui.theme.PetalPink
-import com.example.ui.theme.PetalPinkDeep
-import com.example.ui.theme.PetalPinkSoft
-import com.example.ui.theme.SkyMist
-import com.example.ui.theme.SkyMistDeep
-import com.example.ui.theme.SkyMistSoft
-import com.example.ui.theme.WarmIconBorder
+import com.example.ui.theme.LocalPetalPalette
 import com.example.viewmodel.PetalKitViewModel
 import com.example.viewmodel.SpeechUiState
 
@@ -133,18 +128,23 @@ fun SpeechStudioScreen(
     onToggleLockLanguage: (Boolean) -> Unit,
     onToggleSmartPunctuation: (Boolean) -> Unit,
     onRefreshPacks: () -> Unit,
-    onDownloadPack: (SpeechLanguage) -> Unit,
     onOpenVoiceSettings: () -> Unit,
     onStartOrStopListening: () -> Unit,
     onApplyAlternative: (String) -> Unit,
     onDraftTitleChange: (String) -> Unit,
     onDraftTextChange: (String) -> Unit,
     onPolishDraft: () -> Unit,
+    onConvertArabizi: () -> Unit,
     onClearDraft: () -> Unit,
     onSaveTranscript: () -> Unit,
     onAttachAudio: (Uri) -> Unit,
     onDetachAudio: () -> Unit,
     onToggleAudioPlayback: (String) -> Unit,
+    onSeekAudio: (Long) -> Unit,
+    onSkipAudio: (Long) -> Unit,
+    onSetPlaybackSpeed: (Float) -> Unit,
+    onTranscribeDirect: () -> Unit,
+    onPlayAndListen: () -> Unit,
     onClearError: () -> Unit,
     onSearchChange: (String) -> Unit,
     onFilterLanguageChange: (SpeechLanguage?) -> Unit,
@@ -154,6 +154,7 @@ fun SpeechStudioScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val palette = LocalPetalPalette.current
     var showPacksSheet by remember { mutableStateOf(false) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
@@ -162,7 +163,7 @@ fun SpeechStudioScreen(
         if (granted) {
             onStartOrStopListening()
         } else {
-            onShowMessage("Microphone permission is needed for offline speech-to-text.")
+            onShowMessage("Microphone permission is needed for speech-to-text.")
         }
     }
 
@@ -174,7 +175,8 @@ fun SpeechStudioScreen(
         }
     }
 
-    val currentPack = speechState.packStatuses[speechState.selectedLanguage] ?: OfflinePackState.Checking
+    val currentPack = speechState.packStatuses[speechState.selectedLanguage]
+        ?: OfflinePackState.Installed(speechState.selectedLanguage.code, isFallback = false)
     val animatedRms by animateFloatAsState(
         targetValue = if (speechState.isListening) speechState.rmsLevel.coerceAtLeast(0.18f) else 0f,
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 260f),
@@ -190,6 +192,18 @@ fun SpeechStudioScreen(
                 entity.title.contains(q, ignoreCase = true) ||
                 entity.text.contains(q, ignoreCase = true)
             matchLang && matchQuery
+        }
+    }
+
+    val ensureMicPermission: (() -> Unit) -> Unit = { action ->
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted || speechState.isListening) {
+            action()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -209,7 +223,7 @@ fun SpeechStudioScreen(
 
                 FrostedFolderCard(
                     modifier = Modifier.fillMaxWidth(),
-                    containerColor = LinenCard.copy(alpha = 0.92f),
+                    containerColor = palette.card.copy(alpha = 0.94f),
                     contentPadding = 16.dp
                 ) {
                     Row(
@@ -224,19 +238,19 @@ fun SpeechStudioScreen(
                             error = previewPainter,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(68.dp)
+                                .size(66.dp)
                                 .clip(RoundedCornerShape(18.dp))
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Speech Studio",
                                 style = MaterialTheme.typography.headlineMedium,
-                                color = EspressoInk
+                                color = palette.ink
                             )
                             Text(
-                                text = "English • Français • الدارجة المغربية",
+                                text = "7 built-in languages • Dictate or upload audio",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = CocoaMuted
+                                color = palette.inkMuted
                             )
                         }
                         IconButton(
@@ -248,61 +262,90 @@ fun SpeechStudioScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Settings,
-                                contentDescription = "Offline language packs & accuracy settings",
-                                tint = EspressoInk
+                                contentDescription = "Language & accuracy settings",
+                                tint = palette.ink
                             )
                         }
                     }
                 }
             }
 
-            // Language selector + offline pack status
+            // Built-in Language Selector (7 languages, no blocking download banner)
             item {
                 FrostedFolderCard(modifier = Modifier.fillMaxWidth(), contentPadding = 14.dp) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Built-in Languages",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = palette.ink
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = palette.secondarySoft
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = palette.secondaryAccent,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Ready • No extra download",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.secondaryAccent
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        SpeechLanguage.entries.forEach { lang ->
+                        items(SpeechLanguage.entries, key = { it.name }) { lang ->
                             val selected = lang == speechState.selectedLanguage
-                            val pack = speechState.packStatuses[lang]
-                            val dotColor = when (pack) {
-                                is OfflinePackState.Installed -> MossGreenDeep
-                                is OfflinePackState.Downloadable, OfflinePackState.PendingDownload -> MarigoldDeep
-                                else -> CocoaMuted
-                            }
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
-                                color = if (selected) PetalPinkSoft else BlushPill,
+                                color = if (selected) palette.primarySoft else palette.pill,
                                 border = BorderStroke(
                                     width = if (selected) 1.6.dp else 1.dp,
-                                    color = if (selected) PetalPinkDeep else WarmIconBorder.copy(alpha = 0.25f)
+                                    color = if (selected) palette.primaryAccent else palette.iconBorder.copy(alpha = 0.25f)
                                 ),
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .height(62.dp)
+                                    .widthIn(min = 84.dp)
+                                    .height(60.dp)
                                     .clickable { onSelectLanguage(lang) }
                                     .testTag("lang_chip_${lang.name.lowercase()}")
                             ) {
                                 Column(
-                                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp),
                                     verticalArrangement = Arrangement.Center,
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Box(
                                             modifier = Modifier
                                                 .size(7.dp)
                                                 .clip(CircleShape)
-                                                .background(dotColor)
+                                                .background(if (selected) palette.primaryAccent else palette.secondaryAccent)
                                         )
                                         Text(
                                             text = lang.label,
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = if (selected) PetalPinkDeep else EspressoInk,
+                                            color = if (selected) palette.primaryAccent else palette.ink,
                                             maxLines = 1
                                         )
                                     }
@@ -313,7 +356,7 @@ fun SpeechStudioScreen(
                                             lang.nativeLabel
                                         },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = CocoaMuted,
+                                        color = palette.inkMuted,
                                         maxLines = 1
                                     )
                                 }
@@ -323,14 +366,10 @@ fun SpeechStudioScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Honest offline pack status strip
+                    // Subtle built-in engine info bar
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = when (currentPack) {
-                            is OfflinePackState.Installed -> MossGreenSoft
-                            is OfflinePackState.Downloadable, OfflinePackState.PendingDownload -> MarigoldSoft
-                            else -> SkyMistSoft
-                        },
+                        color = palette.pill.copy(alpha = 0.85f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { showPacksSheet = true }
@@ -342,42 +381,320 @@ fun SpeechStudioScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = when (currentPack) {
-                                    is OfflinePackState.Installed -> Icons.Filled.CheckCircle
-                                    is OfflinePackState.Downloadable -> Icons.Filled.Download
-                                    else -> Icons.Filled.Info
-                                },
+                                imageVector = Icons.Filled.GraphicEq,
                                 contentDescription = null,
-                                tint = when (currentPack) {
-                                    is OfflinePackState.Installed -> MossGreenDeep
-                                    is OfflinePackState.Downloadable, OfflinePackState.PendingDownload -> MarigoldDeep
-                                    else -> SkyMistDeep
-                                },
+                                tint = palette.secondaryAccent,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = when (currentPack) {
-                                    is OfflinePackState.Checking -> "Checking offline pack for ${speechState.selectedLanguage.label}…"
                                     is OfflinePackState.Installed ->
                                         if (currentPack.isFallback)
-                                            "Offline ready using ${currentPack.activeLocale} fallback"
-                                        else "Offline pack ready (${currentPack.activeLocale})"
-                                    is OfflinePackState.Downloadable ->
-                                        "Tap to download ${currentPack.targetLocale} offline pack"
-                                    is OfflinePackState.PendingDownload ->
-                                        "Offline pack download in progress…"
+                                            "Using built-in ${currentPack.activeLocale} engine"
+                                        else "Built-in ${speechState.selectedLanguage.label} ready (${currentPack.activeLocale})"
+                                    is OfflinePackState.Checking -> "Preparing ${speechState.selectedLanguage.label}…"
                                     is OfflinePackState.Unavailable -> currentPack.reason
+                                    else -> "Built-in ${speechState.selectedLanguage.label} ready"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = EspressoInk,
-                                modifier = Modifier.weight(1f)
+                                color = palette.ink,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Manage",
+                                text = "Options",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = EspressoInk,
+                                color = palette.primaryAccent,
                                 fontWeight = FontWeight.Bold
                             )
+                        }
+                    }
+                }
+            }
+
+            // Upload & Transcribe Audio File Card
+            item {
+                FrostedFolderCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = palette.tertiarySoft.copy(alpha = 0.86f),
+                    contentPadding = 16.dp
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(palette.card.copy(alpha = 0.9f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AudioFile,
+                                    contentDescription = null,
+                                    tint = palette.tertiaryAccent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Upload Audio",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.ink
+                                )
+                                Text(
+                                    text = "MP3, M4A, WAV, OGG & voice memos",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.inkMuted
+                                )
+                            }
+                        }
+                        if (speechState.attachedAudioUri != null) {
+                            IconButton(
+                                onClick = onDetachAudio,
+                                modifier = Modifier.testTag("audio_detach_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Remove uploaded audio",
+                                    tint = palette.inkMuted
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    if (speechState.attachedAudioUri == null) {
+                        Button(
+                            onClick = { audioPickerLauncher.launch(arrayOf("audio/*")) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.tertiaryAccent,
+                                contentColor = if (palette.isDark) palette.canvas else Color.White
+                            ),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("upload_audio_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.UploadFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Choose Audio File to Transcribe")
+                        }
+                    } else {
+                        val uriStr = speechState.attachedAudioUri
+                        val durationMs = speechState.attachedAudioDurationMs.coerceAtLeast(0L)
+                        val positionMs = speechState.audioPositionMs.coerceIn(0L, durationMs.coerceAtLeast(1L))
+                        val metaLine = buildString {
+                            if (durationMs > 0L) append(PetalKitViewModel.formatMillis(durationMs))
+                            if (speechState.attachedAudioSizeLabel.isNotBlank()) {
+                                if (isNotEmpty()) append(" • ")
+                                append(speechState.attachedAudioSizeLabel)
+                            }
+                            if (isEmpty()) append("Ready to play or transcribe")
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = palette.card.copy(alpha = 0.94f),
+                            border = BorderStroke(1.dp, palette.iconBorder.copy(alpha = 0.2f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = speechState.attachedAudioName ?: "Uploaded audio",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = palette.ink,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = metaLine,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.inkMuted
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { audioPickerLauncher.launch(arrayOf("audio/*")) },
+                                        modifier = Modifier.testTag("audio_replace_btn")
+                                    ) {
+                                        Text("Replace", color = palette.tertiaryAccent)
+                                    }
+                                }
+
+                                if (durationMs > 0L) {
+                                    Slider(
+                                        value = positionMs.toFloat(),
+                                        onValueChange = { onSeekAudio(it.toLong()) },
+                                        valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = palette.tertiaryAccent,
+                                            activeTrackColor = palette.tertiaryAccent,
+                                            inactiveTrackColor = palette.pill
+                                        ),
+                                        modifier = Modifier.testTag("audio_seek_slider")
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = PetalKitViewModel.formatMillis(positionMs),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.inkMuted
+                                        )
+                                        Text(
+                                            text = PetalKitViewModel.formatMillis(durationMs),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.inkMuted
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                // Playback controls + speed selector
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { onSkipAudio(-5_000L) },
+                                            modifier = Modifier.testTag("audio_rewind_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Replay5,
+                                                contentDescription = "Back 5 seconds",
+                                                tint = palette.ink
+                                            )
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = palette.tertiaryAccent,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clickable { onToggleAudioPlayback(uriStr) }
+                                                .testTag("audio_play_toggle_btn")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = if (speechState.isPlayingAudio) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                                    contentDescription = if (speechState.isPlayingAudio) "Pause audio" else "Play audio",
+                                                    tint = if (palette.isDark) palette.canvas else Color.White,
+                                                    modifier = Modifier.size(26.dp)
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { onSkipAudio(5_000L) },
+                                            modifier = Modifier.testTag("audio_forward_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Forward5,
+                                                contentDescription = "Forward 5 seconds",
+                                                tint = palette.ink
+                                            )
+                                        }
+                                    }
+
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        listOf(0.75f to "0.75x", 1.0f to "1x", 1.25f to "1.25x").forEach { (spd, lbl) ->
+                                            val selected = speechState.playbackSpeed == spd
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (selected) palette.tertiarySoft else palette.pill,
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (selected) palette.tertiaryAccent else Color.Transparent
+                                                ),
+                                                modifier = Modifier
+                                                    .clickable { onSetPlaybackSpeed(spd) }
+                                                    .testTag("audio_speed_${lbl.replace('.', '_')}")
+                                            ) {
+                                                Text(
+                                                    text = lbl,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (selected) palette.tertiaryAccent else palette.inkMuted,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                // Direct transcribe & hands-free play+listen actions
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = { ensureMicPermission(onTranscribeDirect) },
+                                        enabled = !speechState.isTranscribingFile,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = palette.primaryAccent,
+                                            contentColor = if (palette.isDark) palette.canvas else Color.White
+                                        ),
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier.testTag("audio_transcribe_direct_btn")
+                                    ) {
+                                        if (speechState.isTranscribingFile) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color.White
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Transcribing…")
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Filled.GraphicEq,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Transcribe Direct")
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { ensureMicPermission(onPlayAndListen) },
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier.testTag("audio_play_and_listen_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Hearing,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Play & Listen")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -387,7 +704,7 @@ fun SpeechStudioScreen(
             item {
                 FrostedFolderCard(
                     modifier = Modifier.fillMaxWidth(),
-                    containerColor = LinenCard.copy(alpha = 0.9f),
+                    containerColor = palette.card.copy(alpha = 0.92f),
                     contentPadding = 18.dp
                 ) {
                     Column(
@@ -398,7 +715,6 @@ fun SpeechStudioScreen(
                             modifier = Modifier.size(134.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            // Animated blooming petal ring reacting to voice volume
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 val center = Offset(size.width / 2f, size.height / 2f)
                                 val baseRadius = size.minDimension * 0.34f
@@ -408,9 +724,9 @@ fun SpeechStudioScreen(
                                         rotate(degrees = i * 60f, pivot = center) {
                                             drawCircle(
                                                 color = when (i % 3) {
-                                                    0 -> PetalPink.copy(alpha = 0.38f)
-                                                    1 -> MossGreen.copy(alpha = 0.28f)
-                                                    else -> SkyMist.copy(alpha = 0.32f)
+                                                    0 -> palette.primaryMain.copy(alpha = 0.40f)
+                                                    1 -> palette.secondaryMain.copy(alpha = 0.32f)
+                                                    else -> palette.tertiaryMain.copy(alpha = 0.35f)
                                                 },
                                                 radius = pulseRadius * 0.62f,
                                                 center = Offset(center.x, center.y - pulseRadius * 0.42f)
@@ -419,7 +735,7 @@ fun SpeechStudioScreen(
                                     }
                                 } else {
                                     drawCircle(
-                                        color = PetalPinkSoft,
+                                        color = palette.primarySoft,
                                         radius = size.minDimension * 0.44f,
                                         center = center
                                     )
@@ -428,28 +744,18 @@ fun SpeechStudioScreen(
 
                             Surface(
                                 shape = CircleShape,
-                                color = if (speechState.isListening) EspressoInk else PetalPinkDeep,
+                                color = if (speechState.isListening) palette.ink else palette.primaryAccent,
                                 shadowElevation = 6.dp,
                                 modifier = Modifier
                                     .size(78.dp)
-                                    .clickable {
-                                        val granted = ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.RECORD_AUDIO
-                                        ) == PackageManager.PERMISSION_GRANTED
-                                        if (granted || speechState.isListening) {
-                                            onStartOrStopListening()
-                                        } else {
-                                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        }
-                                    }
+                                    .clickable { ensureMicPermission(onStartOrStopListening) }
                                     .testTag("speech_record_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = if (speechState.isListening) Icons.Filled.Stop else Icons.Filled.Mic,
-                                        contentDescription = if (speechState.isListening) "Stop dictation" else "Start offline dictation",
-                                        tint = Color.White,
+                                        contentDescription = if (speechState.isListening) "Stop dictation" else "Start dictation",
+                                        tint = if (palette.isDark) palette.canvas else Color.White,
                                         modifier = Modifier.size(34.dp)
                                     )
                                 }
@@ -464,7 +770,7 @@ fun SpeechStudioScreen(
                                 speechState.selectedLanguage.hintText
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (speechState.isListening) PetalPinkDeep else CocoaMuted,
+                            color = if (speechState.isListening) palette.primaryAccent else palette.inkMuted,
                             fontWeight = if (speechState.isListening) FontWeight.Bold else FontWeight.Medium,
                             textAlign = TextAlign.Center
                         )
@@ -472,7 +778,7 @@ fun SpeechStudioScreen(
                         AnimatedVisibility(visible = speechState.partialText.isNotBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = PetalPinkSoft,
+                                color = palette.primarySoft,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 10.dp)
@@ -485,7 +791,7 @@ fun SpeechStudioScreen(
                                     Text(
                                         text = speechState.partialText,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = EspressoInk,
+                                        color = palette.ink,
                                         modifier = Modifier.padding(12.dp)
                                     )
                                 }
@@ -495,8 +801,8 @@ fun SpeechStudioScreen(
                         AnimatedVisibility(visible = speechState.errorMessage != null) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = MarigoldSoft,
-                                border = BorderStroke(1.dp, Marigold.copy(alpha = 0.5f)),
+                                color = palette.warmSoft,
+                                border = BorderStroke(1.dp, palette.warmMain.copy(alpha = 0.55f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 10.dp)
@@ -508,7 +814,7 @@ fun SpeechStudioScreen(
                                     Text(
                                         text = speechState.errorMessage.orEmpty(),
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = EspressoInk,
+                                        color = palette.ink,
                                         modifier = Modifier.weight(1f)
                                     )
                                     IconButton(onClick = onClearError) {
@@ -516,7 +822,7 @@ fun SpeechStudioScreen(
                                             imageVector = Icons.Filled.Close,
                                             contentDescription = "Dismiss alert",
                                             modifier = Modifier.size(18.dp),
-                                            tint = EspressoInk
+                                            tint = palette.ink
                                         )
                                     }
                                 }
@@ -558,7 +864,7 @@ fun SpeechStudioScreen(
                             placeholder = {
                                 Text(
                                     if (speechState.selectedLanguage.isRtl) "النص غادي يبان هنا…"
-                                    else "Tap the mic above to dictate, or type to edit…"
+                                    else "Tap the mic above, upload audio, or type here…"
                                 )
                             },
                             minLines = 4,
@@ -570,13 +876,12 @@ fun SpeechStudioScreen(
                         )
                     }
 
-                    // Alternative recognition hypotheses for better accuracy
                     AnimatedVisibility(visible = speechState.alternatives.isNotEmpty()) {
                         Column(modifier = Modifier.padding(top = 10.dp)) {
                             Text(
                                 text = "Did you mean? (tap to swap last phrase)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CocoaMuted
+                                color = palette.inkMuted
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             FlowRow(
@@ -586,8 +891,8 @@ fun SpeechStudioScreen(
                                 speechState.alternatives.take(4).forEach { alt ->
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
-                                        color = SkyMistSoft,
-                                        border = BorderStroke(1.dp, SkyMistDeep.copy(alpha = 0.28f)),
+                                        color = palette.tertiarySoft,
+                                        border = BorderStroke(1.dp, palette.tertiaryAccent.copy(alpha = 0.28f)),
                                         modifier = Modifier
                                             .clickable { onApplyAlternative(alt) }
                                             .testTag("speech_alt_chip")
@@ -595,7 +900,7 @@ fun SpeechStudioScreen(
                                         Text(
                                             text = alt,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = EspressoInk,
+                                            color = palette.ink,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
                                     }
@@ -604,60 +909,8 @@ fun SpeechStudioScreen(
                         }
                     }
 
-                    // Attached audio memo playback strip
-                    AnimatedVisibility(visible = speechState.attachedAudioUri != null) {
-                        val uriStr = speechState.attachedAudioUri.orEmpty()
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = SkyMistSoft,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                IconButton(
-                                    onClick = { onToggleAudioPlayback(uriStr) },
-                                    modifier = Modifier.testTag("audio_play_toggle_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = if (speechState.isPlayingAudio) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                                        contentDescription = if (speechState.isPlayingAudio) "Stop audio" else "Play audio memo",
-                                        tint = SkyMistDeep
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = speechState.attachedAudioName ?: "Attached audio",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = EspressoInk,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Play while dictating or keep attached",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = CocoaMuted
-                                    )
-                                }
-                                IconButton(onClick = onDetachAudio) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Remove audio attachment",
-                                        tint = CocoaMuted,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Action row
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -665,7 +918,10 @@ fun SpeechStudioScreen(
                     ) {
                         Button(
                             onClick = onSaveTranscript,
-                            colors = ButtonDefaults.buttonColors(containerColor = MossGreenDeep),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.secondaryAccent,
+                                contentColor = if (palette.isDark) palette.canvas else Color.White
+                            ),
                             shape = RoundedCornerShape(18.dp),
                             modifier = Modifier.testTag("save_transcript_btn")
                         ) {
@@ -683,13 +939,13 @@ fun SpeechStudioScreen(
                             Text("Polish")
                         }
                         OutlinedButton(
-                            onClick = { audioPickerLauncher.launch(arrayOf("audio/*")) },
+                            onClick = onConvertArabizi,
                             shape = RoundedCornerShape(18.dp),
-                            modifier = Modifier.testTag("attach_audio_btn")
+                            modifier = Modifier.testTag("convert_arabizi_btn")
                         ) {
-                            Icon(Icons.Filled.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Audio")
+                            Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Arabizi → AR")
                         }
                         IconButton(
                             onClick = {
@@ -700,7 +956,7 @@ fun SpeechStudioScreen(
                             },
                             modifier = Modifier.testTag("copy_transcript_btn")
                         ) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy text", tint = EspressoInk)
+                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy text", tint = palette.ink)
                         }
                         IconButton(
                             onClick = {
@@ -710,11 +966,11 @@ fun SpeechStudioScreen(
                             },
                             modifier = Modifier.testTag("share_transcript_btn")
                         ) {
-                            Icon(Icons.Filled.Share, contentDescription = "Share text", tint = EspressoInk)
+                            Icon(Icons.Filled.Share, contentDescription = "Share text", tint = palette.ink)
                         }
                         if (speechState.draftText.isNotBlank() || speechState.draftTitle.isNotBlank()) {
                             TextButton(onClick = onClearDraft) {
-                                Text("Clear", color = PetalPinkDeep)
+                                Text("Clear", color = palette.primaryAccent)
                             }
                         }
                     }
@@ -727,24 +983,26 @@ fun SpeechStudioScreen(
                     Text(
                         text = "Saved Offline Notes (${transcripts.size})",
                         style = MaterialTheme.typography.titleLarge,
-                        color = EspressoInk
+                        color = palette.ink
                     )
                     EspressoSearchPill(
                         query = speechState.searchQuery,
                         onQueryChange = onSearchChange,
                         placeholder = "Filter saved transcripts…"
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = speechState.languageFilter == null,
-                            onClick = { onFilterLanguageChange(null) },
-                            label = { Text("All") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = BlushPill,
-                                selectedLabelColor = EspressoInk
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            FilterChip(
+                                selected = speechState.languageFilter == null,
+                                onClick = { onFilterLanguageChange(null) },
+                                label = { Text("All") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = palette.pill,
+                                    selectedLabelColor = palette.ink
+                                )
                             )
-                        )
-                        SpeechLanguage.entries.forEach { lang ->
+                        }
+                        items(SpeechLanguage.entries, key = { "filter_${it.name}" }) { lang ->
                             FilterChip(
                                 selected = speechState.languageFilter == lang,
                                 onClick = {
@@ -754,8 +1012,8 @@ fun SpeechStudioScreen(
                                 },
                                 label = { Text(lang.shortBadge) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = PetalPinkSoft,
-                                    selectedLabelColor = PetalPinkDeep
+                                    selectedContainerColor = palette.primarySoft,
+                                    selectedLabelColor = palette.primaryAccent
                                 )
                             )
                         }
@@ -787,12 +1045,12 @@ fun SpeechStudioScreen(
                             Text(
                                 text = "Your transcript basket is quiet",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = EspressoInk
+                                color = palette.ink
                             )
                             Text(
-                                text = "Speak in English, French, or Moroccan Darija and save your notes completely offline.",
+                                text = "Speak or upload audio in 7 built-in languages and save your notes locally.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = CocoaMuted,
+                                color = palette.inkMuted,
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -815,19 +1073,19 @@ fun SpeechStudioScreen(
                             Text(
                                 text = item.title,
                                 style = MaterialTheme.typography.titleSmall,
-                                color = EspressoInk,
+                                color = palette.ink,
                                 modifier = Modifier.weight(1f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = PetalPinkSoft
+                                color = palette.primarySoft
                             ) {
                                 Text(
                                     text = lang.shortBadge,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = PetalPinkDeep,
+                                    color = palette.primaryAccent,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
@@ -840,7 +1098,7 @@ fun SpeechStudioScreen(
                                 Icon(
                                     imageVector = Icons.Filled.ContentCopy,
                                     contentDescription = "Copy saved note",
-                                    tint = CocoaMuted,
+                                    tint = palette.inkMuted,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -848,7 +1106,7 @@ fun SpeechStudioScreen(
                                 Icon(
                                     imageVector = Icons.Filled.DeleteOutline,
                                     contentDescription = "Delete saved note",
-                                    tint = PetalPinkDeep,
+                                    tint = palette.primaryAccent,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -859,7 +1117,7 @@ fun SpeechStudioScreen(
                             Text(
                                 text = item.text,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = CocoaMuted,
+                                color = palette.inkMuted,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth()
@@ -870,7 +1128,7 @@ fun SpeechStudioScreen(
                             text = PetalKitViewModel.formatRelativeTime(item.createdAt) +
                                 if (item.audioDisplayName != null) " • Audio attached" else "",
                             style = MaterialTheme.typography.labelSmall,
-                            color = CocoaMuted.copy(alpha = 0.8f)
+                            color = palette.inkMuted.copy(alpha = 0.85f)
                         )
                     }
                 }
@@ -882,11 +1140,12 @@ fun SpeechStudioScreen(
         ModalBottomSheet(
             onDismissRequest = { showPacksSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = LinenCard
+            containerColor = palette.card
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -897,79 +1156,62 @@ fun SpeechStudioScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Offline Language Packs",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = EspressoInk
+                        text = "Built-in Languages & Accuracy",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = palette.ink
                     )
                     IconButton(onClick = onRefreshPacks) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Recheck packs", tint = EspressoInk)
+                        Icon(Icons.Filled.Refresh, contentDescription = "Recheck speech engine", tint = palette.ink)
                     }
                 }
 
                 Text(
-                    text = "For the most accurate offline dictation, download English, French, and Arabic on your device.",
+                    text = "All 7 languages use your phone's built-in speech recognizer immediately without extra in-app downloads.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = CocoaMuted
+                    color = palette.inkMuted
                 )
 
-                SpeechLanguage.entries.forEach { lang ->
-                    val status = speechState.packStatuses[lang] ?: OfflinePackState.Checking
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = BlushPill,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SpeechLanguage.entries.forEach { lang ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.secondarySoft
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${lang.label} (${lang.nativeLabel})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = EspressoInk
-                                )
-                                Text(
-                                    text = when (status) {
-                                        is OfflinePackState.Checking -> "Checking…"
-                                        is OfflinePackState.Installed ->
-                                            "Ready offline • ${status.activeLocale}"
-                                        is OfflinePackState.Downloadable ->
-                                            "Available to download (${status.targetLocale})"
-                                        is OfflinePackState.PendingDownload -> "Downloading…"
-                                        is OfflinePackState.Unavailable -> status.reason
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = CocoaMuted
-                                )
-                            }
-                            if (status is OfflinePackState.Downloadable || status is OfflinePackState.Unavailable) {
-                                OutlinedButton(
-                                    onClick = { onDownloadPack(lang) },
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Text("Get")
-                                }
-                            } else if (status is OfflinePackState.Installed) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = "Installed offline",
-                                    tint = MossGreenDeep
+                                    contentDescription = null,
+                                    tint = palette.secondaryAccent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "${lang.shortBadge} • ${lang.label}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.ink
                                 )
                             }
                         }
                     }
                 }
 
-                HorizontalDivider(color = WarmIconBorder.copy(alpha = 0.2f))
+                HorizontalDivider(color = palette.iconBorder.copy(alpha = 0.2f))
 
                 Text(
                     text = "Moroccan Darija Arabic Variant",
                     style = MaterialTheme.typography.titleSmall,
-                    color = EspressoInk
+                    color = palette.ink
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     listOf("ar-MA" to "Morocco", "ar-DZ" to "Algeria", "ar-TN" to "Tunisia", "ar-SA" to "Standard AR")
                         .forEach { (code, name) ->
                             FilterChip(
@@ -977,8 +1219,8 @@ fun SpeechStudioScreen(
                                 onClick = { onSetArabicVariant(code) },
                                 label = { Text("$name ($code)") },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MossGreenSoft,
-                                    selectedLabelColor = MossGreenDeep
+                                    selectedContainerColor = palette.secondarySoft,
+                                    selectedLabelColor = palette.secondaryAccent
                                 )
                             )
                         }
@@ -986,19 +1228,19 @@ fun SpeechStudioScreen(
 
                 SettingSwitchRow(
                     title = "Prefer offline recognizer",
-                    subtitle = "Forces on-device speech engine whenever available",
+                    subtitle = "Prioritizes on-device engine whenever Android supports it",
                     checked = preferences.preferOfflineSpeech,
                     onCheckedChange = onTogglePreferOffline
                 )
                 SettingSwitchRow(
                     title = "Lock selected language",
-                    subtitle = "Prevents Darija/French from auto-switching to English",
+                    subtitle = "Prevents Darija or French from switching to English",
                     checked = preferences.lockLanguageStrictly,
                     onCheckedChange = onToggleLockLanguage
                 )
                 SettingSwitchRow(
                     title = "Smart punctuation cleanup",
-                    subtitle = "Formats English/French capitals & Arabic ، ؟ locally",
+                    subtitle = "Formats capitals & Arabic ، ؟ locally on-device",
                     checked = preferences.smartPunctuation,
                     onCheckedChange = onToggleSmartPunctuation
                 )
@@ -1022,19 +1264,20 @@ private fun SettingSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val palette = LocalPetalPalette.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = EspressoInk)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = CocoaMuted)
+            Text(title, style = MaterialTheme.typography.titleSmall, color = palette.ink)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = MossGreenDeep)
+            colors = SwitchDefaults.colors(checkedTrackColor = palette.secondaryAccent)
         )
     }
 }

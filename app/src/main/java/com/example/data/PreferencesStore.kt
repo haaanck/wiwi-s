@@ -5,7 +5,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -25,8 +27,29 @@ data class AppPreferences(
     val lockLanguageStrictly: Boolean = true,
     val smartPunctuation: Boolean = true,
     val showMiniBubbles: Boolean = true,
-    val hasSeededToolSlots: Boolean = false
-)
+    val hasSeededToolSlots: Boolean = false,
+    val themeId: String = AppThemePreset.FLORAL_RUG.id,
+    val bubbleSizeDp: Int = 68,
+    val bubbleOpacity: Float = 0.96f,
+    val bubblePaletteId: String = BubblePalette.PETAL.id,
+    val bubbleIconStyleId: String = BubbleIconStyle.PETAL.id,
+    val bubbleBobAnimation: Boolean = true,
+    val bubbleEdgeSnap: Boolean = true,
+    val sleepGoalHours: Float = 8f,
+    val activeSleepStartMs: Long = 0L,
+    val hasSeededDemoItems: Boolean = false
+) {
+    val themePreset: AppThemePreset get() = AppThemePreset.fromId(themeId)
+    val bubbleCustomization: BubbleCustomization
+        get() = BubbleCustomization(
+            sizeDp = bubbleSizeDp,
+            opacity = bubbleOpacity,
+            paletteId = bubblePaletteId,
+            iconStyleId = bubbleIconStyleId,
+            bobAnimation = bubbleBobAnimation,
+            edgeSnap = bubbleEdgeSnap
+        )
+}
 
 class PreferencesStore(private val context: Context) {
     private object Keys {
@@ -40,6 +63,16 @@ class PreferencesStore(private val context: Context) {
         val SMART_PUNCTUATION = booleanPreferencesKey("smart_punctuation")
         val SHOW_BUBBLES = booleanPreferencesKey("show_mini_bubbles")
         val SEEDED_SLOTS = booleanPreferencesKey("seeded_tool_slots")
+        val THEME_ID = stringPreferencesKey("app_theme_id")
+        val BUBBLE_SIZE = intPreferencesKey("bubble_size_dp")
+        val BUBBLE_OPACITY = floatPreferencesKey("bubble_opacity")
+        val BUBBLE_PALETTE = stringPreferencesKey("bubble_palette_id")
+        val BUBBLE_ICON = stringPreferencesKey("bubble_icon_style_id")
+        val BUBBLE_BOB = booleanPreferencesKey("bubble_bob_anim")
+        val BUBBLE_SNAP = booleanPreferencesKey("bubble_edge_snap")
+        val SLEEP_GOAL = floatPreferencesKey("sleep_goal_hours")
+        val ACTIVE_SLEEP_START = longPreferencesKey("active_sleep_start_ms")
+        val SEEDED_DEMO = booleanPreferencesKey("seeded_demo_items")
     }
 
     val preferences: Flow<AppPreferences> = context.petalKitDataStore.data.map { prefs ->
@@ -53,7 +86,17 @@ class PreferencesStore(private val context: Context) {
             lockLanguageStrictly = prefs[Keys.LOCK_LANGUAGE] ?: true,
             smartPunctuation = prefs[Keys.SMART_PUNCTUATION] ?: true,
             showMiniBubbles = prefs[Keys.SHOW_BUBBLES] ?: true,
-            hasSeededToolSlots = prefs[Keys.SEEDED_SLOTS] ?: false
+            hasSeededToolSlots = prefs[Keys.SEEDED_SLOTS] ?: false,
+            themeId = prefs[Keys.THEME_ID] ?: AppThemePreset.FLORAL_RUG.id,
+            bubbleSizeDp = prefs[Keys.BUBBLE_SIZE] ?: 68,
+            bubbleOpacity = prefs[Keys.BUBBLE_OPACITY] ?: 0.96f,
+            bubblePaletteId = prefs[Keys.BUBBLE_PALETTE] ?: BubblePalette.PETAL.id,
+            bubbleIconStyleId = prefs[Keys.BUBBLE_ICON] ?: BubbleIconStyle.PETAL.id,
+            bubbleBobAnimation = prefs[Keys.BUBBLE_BOB] ?: true,
+            bubbleEdgeSnap = prefs[Keys.BUBBLE_SNAP] ?: true,
+            sleepGoalHours = prefs[Keys.SLEEP_GOAL] ?: 8f,
+            activeSleepStartMs = prefs[Keys.ACTIVE_SLEEP_START] ?: 0L,
+            hasSeededDemoItems = prefs[Keys.SEEDED_DEMO] ?: false
         )
     }
 
@@ -94,5 +137,32 @@ class PreferencesStore(private val context: Context) {
 
     suspend fun markToolSlotsSeeded() {
         context.petalKitDataStore.edit { it[Keys.SEEDED_SLOTS] = true }
+    }
+
+    suspend fun setTheme(theme: AppThemePreset) {
+        context.petalKitDataStore.edit { it[Keys.THEME_ID] = theme.id }
+    }
+
+    suspend fun updateBubbleCustomization(customization: BubbleCustomization) {
+        context.petalKitDataStore.edit {
+            it[Keys.BUBBLE_SIZE] = customization.sizeDp.coerceIn(48, 92)
+            it[Keys.BUBBLE_OPACITY] = customization.opacity.coerceIn(0.55f, 1.0f)
+            it[Keys.BUBBLE_PALETTE] = customization.paletteId
+            it[Keys.BUBBLE_ICON] = customization.iconStyleId
+            it[Keys.BUBBLE_BOB] = customization.bobAnimation
+            it[Keys.BUBBLE_SNAP] = customization.edgeSnap
+        }
+    }
+
+    suspend fun setSleepGoalHours(hours: Float) {
+        context.petalKitDataStore.edit { it[Keys.SLEEP_GOAL] = hours.coerceIn(4f, 12f) }
+    }
+
+    suspend fun setActiveSleepStartMs(startMs: Long) {
+        context.petalKitDataStore.edit { it[Keys.ACTIVE_SLEEP_START] = startMs }
+    }
+
+    suspend fun markDemoItemsSeeded() {
+        context.petalKitDataStore.edit { it[Keys.SEEDED_DEMO] = true }
     }
 }

@@ -29,10 +29,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocalFlorist
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -59,38 +62,39 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.BlushPill
+import com.example.data.BubbleCustomization
+import com.example.data.BubbleIconStyle
 import com.example.ui.theme.EspressoInk
-import com.example.ui.theme.Marigold
-import com.example.ui.theme.MarigoldDeep
-import com.example.ui.theme.MossGreen
-import com.example.ui.theme.MossGreenDeep
-import com.example.ui.theme.PetalPink
-import com.example.ui.theme.PetalPinkDeep
-import com.example.ui.theme.SkyMist
-import com.example.ui.theme.SkyMistDeep
-import com.example.ui.theme.WarmIconBorder
+import com.example.ui.theme.LocalPetalPalette
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/**
- * In-app 3D iridescent glass bubble preview shown when overlay permission isn't granted yet.
- * When SYSTEM_ALERT_WINDOW is granted, FloatingBubbleService renders the real cross-app 3D bubble.
- */
+fun bubbleStyleIcon(style: BubbleIconStyle): ImageVector = when (style) {
+    BubbleIconStyle.PETAL -> Icons.Filled.LocalFlorist
+    BubbleIconStyle.DROP -> Icons.Filled.WaterDrop
+    BubbleIconStyle.MIC -> Icons.Filled.Mic
+    BubbleIconStyle.HEART -> Icons.Filled.Favorite
+    BubbleIconStyle.STAR -> Icons.Filled.Star
+    BubbleIconStyle.MOON -> Icons.Filled.Bedtime
+}
+
 @Composable
 fun MiniBubblesOverlay(
+    customization: BubbleCustomization,
     expanded: Boolean,
     todayWaterMl: Int,
     goalWaterMl: Int,
     onToggleExpand: () -> Unit,
     onQuickSip: () -> Unit,
     onOpenMic: () -> Unit,
+    onOpenSleep: () -> Unit,
     onOpenReminders: () -> Unit,
     onAddToolIdea: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalPetalPalette.current
     val bobTransition = rememberInfiniteTransition(label = "bubble_bob")
-    val phase by bobTransition.animateFloat(
+    val rawPhase by bobTransition.animateFloat(
         initialValue = 0f,
         targetValue = (Math.PI * 2).toFloat(),
         animationSpec = infiniteRepeatable(
@@ -99,10 +103,12 @@ fun MiniBubblesOverlay(
         ),
         label = "bubble_phase"
     )
+    val phase = if (customization.bobAnimation) rawPhase else 0f
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val density = LocalDensity.current
-        val bubbleSizePx = with(density) { 64.dp.toPx() }
+        val sizeDp = customization.sizeDp.coerceIn(48, 92).dp
+        val bubbleSizePx = with(density) { sizeDp.toPx() }
         val maxXPx = (with(density) { maxWidth.toPx() } - bubbleSizePx - with(density) { 10.dp.toPx() }).coerceAtLeast(0f)
         val maxYPx = (with(density) { maxHeight.toPx() } - bubbleSizePx - with(density) { 100.dp.toPx() }).coerceAtLeast(0f)
         val minYPx = with(density) { 56.dp.toPx() }
@@ -111,7 +117,8 @@ fun MiniBubblesOverlay(
         var offsetY by remember(maxYPx) { mutableFloatStateOf((maxYPx * 0.65f).coerceIn(minYPx, maxYPx)) }
 
         val onRightSide = offsetX > maxXPx / 2f
-        val bobY = sin(phase.toDouble()).toFloat() * with(density) { 3.dp.toPx() }
+        val bobY = if (customization.bobAnimation) sin(phase.toDouble()).toFloat() * with(density) { 3.dp.toPx() } else 0f
+        val bp = customization.palette
 
         Box(
             modifier = Modifier
@@ -135,11 +142,12 @@ fun MiniBubblesOverlay(
                         modifier = Modifier.padding(bottom = 4.dp)
                     ) {
                         Mini3DActionBubble(
-                            label = "+250ml  (${todayWaterMl}/${goalWaterMl})",
+                            label = "+250ml (${todayWaterMl}/${goalWaterMl})",
                             icon = Icons.Filled.WaterDrop,
-                            iconTint = SkyMistDeep,
-                            mainColor = SkyMist,
-                            secondaryColor = Color(0xFFE3F0F7),
+                            iconTint = palette.tertiaryAccent,
+                            mainColor = palette.tertiaryMain,
+                            secondaryColor = palette.tertiarySoft,
+                            opacity = customization.opacity,
                             alignRight = onRightSide,
                             onClick = {
                                 onQuickSip()
@@ -150,19 +158,32 @@ fun MiniBubblesOverlay(
                         Mini3DActionBubble(
                             label = "Speech Studio",
                             icon = Icons.Filled.Mic,
-                            iconTint = PetalPinkDeep,
-                            mainColor = PetalPink,
-                            secondaryColor = Color(0xFFFAE6EC),
+                            iconTint = palette.primaryAccent,
+                            mainColor = palette.primaryMain,
+                            secondaryColor = palette.primarySoft,
+                            opacity = customization.opacity,
                             alignRight = onRightSide,
                             onClick = onOpenMic,
                             testTag = "bubble_quick_mic"
                         )
                         Mini3DActionBubble(
+                            label = "Sleep Garden",
+                            icon = Icons.Filled.Bedtime,
+                            iconTint = Color(0xFF5D4B8A),
+                            mainColor = Color(0xFFC5A8E0),
+                            secondaryColor = Color(0xFFEDE4F8),
+                            opacity = customization.opacity,
+                            alignRight = onRightSide,
+                            onClick = onOpenSleep,
+                            testTag = "bubble_quick_sleep"
+                        )
+                        Mini3DActionBubble(
                             label = "Reminders",
                             icon = Icons.Filled.NotificationsActive,
-                            iconTint = MarigoldDeep,
-                            mainColor = Marigold,
-                            secondaryColor = Color(0xFFFCEEDC),
+                            iconTint = palette.warmAccent,
+                            mainColor = palette.warmMain,
+                            secondaryColor = palette.warmSoft,
+                            opacity = customization.opacity,
                             alignRight = onRightSide,
                             onClick = onOpenReminders,
                             testTag = "bubble_quick_reminders"
@@ -170,9 +191,10 @@ fun MiniBubblesOverlay(
                         Mini3DActionBubble(
                             label = "Add Tool Slot",
                             icon = Icons.Filled.Add,
-                            iconTint = MossGreenDeep,
-                            mainColor = MossGreen,
-                            secondaryColor = Color(0xFFE9F1DA),
+                            iconTint = palette.secondaryAccent,
+                            mainColor = palette.secondaryMain,
+                            secondaryColor = palette.secondarySoft,
+                            opacity = customization.opacity,
                             alignRight = onRightSide,
                             onClick = {
                                 onToggleExpand()
@@ -183,15 +205,16 @@ fun MiniBubblesOverlay(
                     }
                 }
 
-                // Main draggable 3D glossy bubble sphere
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(sizeDp)
                         .clickable { onToggleExpand() }
-                        .pointerInput(maxXPx, maxYPx) {
+                        .pointerInput(maxXPx, maxYPx, customization.edgeSnap) {
                             detectDragGestures(
                                 onDragEnd = {
-                                    offsetX = if (offsetX > maxXPx / 2f) maxXPx else with(density) { 10.dp.toPx() }
+                                    if (customization.edgeSnap) {
+                                        offsetX = if (offsetX > maxXPx / 2f) maxXPx else with(density) { 10.dp.toPx() }
+                                    }
                                 }
                             ) { change, dragAmount ->
                                 change.consume()
@@ -206,12 +229,13 @@ fun MiniBubblesOverlay(
                     contentAlignment = Alignment.Center
                 ) {
                     Glossy3DBubbleSphere(
-                        sizeDp = 64.dp,
-                        mainColor = PetalPink,
-                        secondaryColor = SkyMist,
-                        rimColor = MossGreen,
+                        sizeDp = sizeDp,
+                        mainColor = Color(bp.mainHex),
+                        secondaryColor = Color(bp.secondaryHex),
+                        rimColor = Color(bp.rimHex),
+                        opacity = customization.opacity,
                         sheenPhase = phase,
-                        icon = if (expanded) Icons.Filled.Close else Icons.Filled.LocalFlorist,
+                        icon = if (expanded) Icons.Filled.Close else bubbleStyleIcon(customization.iconStyle),
                         iconTint = EspressoInk,
                         contentDescription = if (expanded) "Close 3D bubble menu" else "Open 3D bubble menu"
                     )
@@ -228,10 +252,12 @@ private fun Mini3DActionBubble(
     iconTint: Color,
     mainColor: Color,
     secondaryColor: Color,
+    opacity: Float,
     alignRight: Boolean,
     onClick: () -> Unit,
     testTag: String
 ) {
+    val palette = LocalPetalPalette.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -242,24 +268,25 @@ private fun Mini3DActionBubble(
         if (alignRight) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = BlushPill.copy(alpha = 0.96f),
-                border = BorderStroke(1.dp, WarmIconBorder.copy(alpha = 0.35f)),
+                color = palette.card.copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, palette.iconBorder.copy(alpha = 0.35f)),
                 shadowElevation = 4.dp
             ) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelMedium,
-                    color = EspressoInk,
+                    color = palette.ink,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                 )
             }
         }
         Glossy3DBubbleSphere(
-            sizeDp = 48.dp,
+            sizeDp = 46.dp,
             mainColor = mainColor,
             secondaryColor = secondaryColor,
             rimColor = Color.White,
+            opacity = opacity,
             sheenPhase = 0f,
             icon = icon,
             iconTint = iconTint,
@@ -268,14 +295,14 @@ private fun Mini3DActionBubble(
         if (!alignRight) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = BlushPill.copy(alpha = 0.96f),
-                border = BorderStroke(1.dp, WarmIconBorder.copy(alpha = 0.35f)),
+                color = palette.card.copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, palette.iconBorder.copy(alpha = 0.35f)),
                 shadowElevation = 4.dp
             ) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelMedium,
-                    color = EspressoInk,
+                    color = palette.ink,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                 )
@@ -294,8 +321,10 @@ fun Glossy3DBubbleSphere(
     icon: ImageVector,
     iconTint: Color,
     contentDescription: String,
+    opacity: Float = 0.96f,
     modifier: Modifier = Modifier
 ) {
+    val alphaFactor = opacity.coerceIn(0.45f, 1.0f)
     Box(modifier = modifier.size(sizeDp), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
@@ -307,7 +336,7 @@ fun Glossy3DBubbleSphere(
             // Soft 3D floating shadow
             drawOval(
                 brush = Brush.radialGradient(
-                    colors = listOf(EspressoInk.copy(alpha = 0.28f), Color.Transparent),
+                    colors = listOf(EspressoInk.copy(alpha = 0.28f * alphaFactor), Color.Transparent),
                     center = Offset(cx, cy + r * 0.92f),
                     radius = r * 0.85f
                 ),
@@ -319,10 +348,10 @@ fun Glossy3DBubbleSphere(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFFFFFDF9).copy(alpha = 0.96f),
-                        mainColor.copy(alpha = 0.78f),
-                        secondaryColor.copy(alpha = 0.84f),
-                        mainColor.copy(alpha = 0.92f)
+                        Color(0xFFFFFDF9).copy(alpha = 0.95f * alphaFactor),
+                        mainColor.copy(alpha = 0.78f * alphaFactor),
+                        secondaryColor.copy(alpha = 0.84f * alphaFactor),
+                        mainColor.copy(alpha = 0.92f * alphaFactor)
                     ),
                     center = Offset(cx - r * 0.30f, cy - r * 0.34f),
                     radius = r * 1.38f
@@ -335,11 +364,11 @@ fun Glossy3DBubbleSphere(
             drawCircle(
                 brush = Brush.sweepGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.85f),
-                        mainColor.copy(alpha = 0.55f),
-                        secondaryColor.copy(alpha = 0.65f),
-                        rimColor.copy(alpha = 0.55f),
-                        Color.White.copy(alpha = 0.85f)
+                        Color.White.copy(alpha = 0.85f * alphaFactor),
+                        mainColor.copy(alpha = 0.55f * alphaFactor),
+                        secondaryColor.copy(alpha = 0.65f * alphaFactor),
+                        rimColor.copy(alpha = 0.55f * alphaFactor),
+                        Color.White.copy(alpha = 0.85f * alphaFactor)
                     ),
                     center = Offset(cx, cy)
                 ),
@@ -351,7 +380,7 @@ fun Glossy3DBubbleSphere(
             // Bottom caustic light bounce
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.60f), Color.Transparent),
+                    colors = listOf(Color.White.copy(alpha = 0.60f * alphaFactor), Color.Transparent),
                     center = Offset(cx + r * 0.18f, cy + r * 0.52f),
                     radius = r * 0.55f
                 ),
@@ -363,13 +392,13 @@ fun Glossy3DBubbleSphere(
             val wobble = sin(sheenPhase.toDouble()).toFloat() * r * 0.03f
             rotate(degrees = -34f, pivot = Offset(cx - r * 0.34f, cy - r * 0.40f + wobble)) {
                 drawOval(
-                    color = Color.White.copy(alpha = 0.90f),
+                    color = Color.White.copy(alpha = 0.90f * alphaFactor),
                     topLeft = Offset(cx - r * 0.56f, cy - r * 0.55f + wobble),
                     size = Size(r * 0.44f, r * 0.27f)
                 )
             }
             drawCircle(
-                color = Color.White.copy(alpha = 0.85f),
+                color = Color.White.copy(alpha = 0.85f * alphaFactor),
                 radius = r * 0.075f,
                 center = Offset(cx - r * 0.12f, cy - r * 0.56f)
             )
@@ -377,7 +406,7 @@ fun Glossy3DBubbleSphere(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = iconTint,
+            tint = iconTint.copy(alpha = alphaFactor.coerceAtLeast(0.75f)),
             modifier = Modifier.size(sizeDp * 0.40f)
         )
     }

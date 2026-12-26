@@ -3,8 +3,10 @@ package com.example.viewmodel
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
@@ -12,24 +14,32 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppPreferences
 import com.example.data.AppTab
+import com.example.data.AppThemePreset
+import com.example.data.BubbleCustomization
+import com.example.data.ChecklistItemEntity
 import com.example.data.CustomToolSlotEntity
+import com.example.data.DaySleepTotal
 import com.example.data.DayWaterTotal
+import com.example.data.MoodEntryEntity
 import com.example.data.OfflinePackState
 import com.example.data.PetalKitRepository
 import com.example.data.ReminderEntity
+import com.example.data.SleepLogEntity
 import com.example.data.SpeechLanguage
+import com.example.data.SubScreen
 import com.example.data.TranscriptEntity
 import com.example.data.WaterLogEntity
 import com.example.reminders.ReminderScheduler
 import com.example.speech.LocalTranscriptPolisher
 import com.example.speech.OfflineSpeechEngine
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -46,13 +56,18 @@ data class SpeechUiState(
     val lastCapturedSegment: String = "",
     val attachedAudioUri: String? = null,
     val attachedAudioName: String? = null,
+    val attachedAudioDurationMs: Long = 0L,
+    val attachedAudioSizeLabel: String = "",
+    val audioPositionMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
     val isPlayingAudio: Boolean = false,
     val isListening: Boolean = false,
+    val isTranscribingFile: Boolean = false,
     val rmsLevel: Float = 0f,
     val errorMessage: String? = null,
     val usingOnDeviceEngine: Boolean = false,
     val packStatuses: Map<SpeechLanguage, OfflinePackState> = SpeechLanguage.entries.associateWith {
-        OfflinePackState.Checking
+        OfflinePackState.Installed(it.code, isFallback = false)
     },
     val languageFilter: SpeechLanguage? = null,
     val searchQuery: String = "",
@@ -61,14 +76,21 @@ data class SpeechUiState(
 
 data class PetalKitMainState(
     val activeTab: AppTab = AppTab.HOME,
+    val activeSubScreen: SubScreen? = null,
     val homeSearchQuery: String = "",
     val preferences: AppPreferences = AppPreferences(),
     val transcripts: List<TranscriptEntity> = emptyList(),
     val todayWaterLogs: List<WaterLogEntity> = emptyList(),
     val todayWaterTotalMl: Int = 0,
     val weeklyWaterTotals: List<DayWaterTotal> = emptyList(),
+    val sleepLogs: List<SleepLogEntity> = emptyList(),
+    val weeklySleepTotals: List<DaySleepTotal> = emptyList(),
+    val averageSleepMinutes: Int = 0,
+    val averageSleepQuality: Float = 0f,
     val reminders: List<ReminderEntity> = emptyList(),
     val customToolSlots: List<CustomToolSlotEntity> = emptyList(),
+    val checklistItems: List<ChecklistItemEntity> = emptyList(),
+    val moodEntries: List<MoodEntryEntity> = emptyList(),
     val toastMessage: String? = null,
     val bubblesExpanded: Boolean = false
 )
@@ -82,54 +104,75 @@ class PetalKitViewModel(
     val speechEngine = OfflineSpeechEngine(appContext)
 
     private val _activeTab = MutableStateFlow(AppTab.HOME)
+    private val _activeSubScreen = MutableStateFlow<SubScreen?>(null)
     private val _homeSearchQuery = MutableStateFlow("")
     private val _toastMessage = MutableStateFlow<String?>(null)
     private val _bubblesExpanded = MutableStateFlow(false)
-
     private val _speechLocal = MutableStateFlow(SpeechUiState())
 
     private var mediaPlayer: MediaPlayer? = null
 
     val mainState: StateFlow<PetalKitMainState> = combine(
         _activeTab,
+        _activeSubScreen,
         _homeSearchQuery,
         repository.preferences,
         repository.transcripts,
         repository.allWaterLogs,
         repository.reminders,
         repository.customToolSlots,
+        repository.sleepLogs,
+        repository.checklistItems,
+        repository.moodEntries,
         _toastMessage,
         _bubblesExpanded
     ) { values: Array<Any?> ->
         val tab = values[0] as AppTab
-        val search = values[1] as String
-        val prefs = values[2] as AppPreferences
+        val sub = values[1] as SubScreen?
+        val search = values[2] as String
+        val prefs = values[3] as AppPreferences
         @Suppress("UNCHECKED_CAST")
-        val transcripts = values[3] as List<TranscriptEntity>
+        val transcripts = values[4] as List<TranscriptEntity>
         @Suppress("UNCHECKED_CAST")
-        val allWaterLogs = values[4] as List<WaterLogEntity>
+        val allWaterLogs = values[5] as List<WaterLogEntity>
         @Suppress("UNCHECKED_CAST")
-        val reminders = values[5] as List<ReminderEntity>
+        val reminders = values[6] as List<ReminderEntity>
         @Suppress("UNCHECKED_CAST")
-        val slots = values[6] as List<CustomToolSlotEntity>
-        val toast = values[7] as String?
-        val bubblesExpanded = values[8] as Boolean
+        val slots = values[7] as List<CustomToolSlotEntity>
+        @Suppress("UNCHECKED_CAST")
+        val sleepLogs = values[8] as List<SleepLogEntity>
+        @Suppress("UNCHECKED_CAST")
+        val checklist = values[9] as List<ChecklistItemEntity>
+        @Suppress("UNCHECKED_CAST")
+        val moods = values[10] as List<MoodEntryEntity>
+        val toast = values[11] as String?
+        val bubblesExpanded = values[12] as Boolean
 
         val todayKey = repository.todayKey()
         val todayLogs = allWaterLogs.filter { it.dayKey == todayKey }
         val todayTotal = todayLogs.sumOf { it.amountMl }
-        val weeklyTotals = buildWeeklyTotals(allWaterLogs)
+        val weeklyWater = buildWeeklyWaterTotals(allWaterLogs)
+        val weeklySleep = buildWeeklySleepTotals(sleepLogs)
+        val avgSleepMin = if (sleepLogs.isNotEmpty()) sleepLogs.take(7).map { it.durationMinutes }.average().toInt() else 0
+        val avgQuality = if (sleepLogs.isNotEmpty()) sleepLogs.take(7).map { it.quality }.average().toFloat() else 0f
 
         PetalKitMainState(
             activeTab = tab,
+            activeSubScreen = sub,
             homeSearchQuery = search,
             preferences = prefs,
             transcripts = transcripts,
             todayWaterLogs = todayLogs,
             todayWaterTotalMl = todayTotal,
-            weeklyWaterTotals = weeklyTotals,
+            weeklyWaterTotals = weeklyWater,
+            sleepLogs = sleepLogs,
+            weeklySleepTotals = weeklySleep,
+            averageSleepMinutes = avgSleepMin,
+            averageSleepQuality = avgQuality,
             reminders = reminders,
             customToolSlots = slots,
+            checklistItems = checklist,
+            moodEntries = moods,
             toastMessage = toast,
             bubblesExpanded = bubblesExpanded
         )
@@ -182,11 +225,31 @@ class PetalKitViewModel(
                 }
             }
         }
+        // Lightweight progress ticker when an uploaded audio file is playing
+        viewModelScope.launch {
+            while (isActive) {
+                val mp = mediaPlayer
+                if (mp != null && _speechLocal.value.isPlayingAudio) {
+                    runCatching {
+                        if (mp.isPlaying) {
+                            _speechLocal.update { it.copy(audioPositionMs = mp.currentPosition.toLong()) }
+                        }
+                    }
+                }
+                delay(250L)
+            }
+        }
         refreshOfflinePacks()
     }
 
     fun selectTab(tab: AppTab) {
         _activeTab.value = tab
+        _activeSubScreen.value = null
+        _bubblesExpanded.value = false
+    }
+
+    fun openSubScreen(subScreen: SubScreen?) {
+        _activeSubScreen.value = subScreen
         _bubblesExpanded.value = false
     }
 
@@ -206,6 +269,19 @@ class PetalKitViewModel(
         viewModelScope.launch {
             repository.preferencesStore.setShowMiniBubbles(show)
             if (!show) _bubblesExpanded.value = false
+        }
+    }
+
+    fun setTheme(preset: AppThemePreset) {
+        viewModelScope.launch {
+            repository.preferencesStore.setTheme(preset)
+        }
+        showToast("Theme set to ${preset.displayName}")
+    }
+
+    fun updateBubbleCustomization(customization: BubbleCustomization) {
+        viewModelScope.launch {
+            repository.preferencesStore.updateBubbleCustomization(customization)
         }
     }
 
@@ -268,8 +344,8 @@ class PetalKitViewModel(
             arabicPreferredVariant = mainState.value.preferences.arabicVariantOverride
         )
         showToast(
-            if (started) "Opening offline pack download for ${language.label}…"
-            else "Open Android Voice Settings to download ${language.label} offline."
+            if (started) "Opening built-in voice pack manager for ${language.label}…"
+            else "Open Android Voice Settings to inspect ${language.label}."
         )
     }
 
@@ -282,51 +358,99 @@ class PetalKitViewModel(
     fun startOrStopListening() {
         if (speechEngine.isListening.value) {
             speechEngine.stopListening()
-            _speechLocal.update { it.copy(partialText = "") }
+            _speechLocal.update { it.copy(partialText = "", isTranscribingFile = false) }
             return
         }
 
         val prefs = mainState.value.preferences
         val language = _speechLocal.value.selectedLanguage
-        _speechLocal.update { it.copy(partialText = "", alternatives = emptyList()) }
+        _speechLocal.update { it.copy(partialText = "", alternatives = emptyList(), isTranscribingFile = false) }
 
         speechEngine.startListening(
             language = language,
             arabicVariantOverride = prefs.arabicVariantOverride,
             preferOffline = prefs.preferOfflineSpeech,
             lockLanguageStrictly = prefs.lockLanguageStrictly,
-            onResult = { output ->
-                if (output.isPartial) {
-                    _speechLocal.update { it.copy(partialText = output.primaryText) }
-                } else {
-                    val polished = if (prefs.smartPunctuation) {
-                        LocalTranscriptPolisher.polish(output.primaryText, language)
-                    } else {
-                        output.primaryText
-                    }
-                    val altList = output.alternatives.map { alt ->
-                        if (prefs.smartPunctuation) LocalTranscriptPolisher.polish(alt, language) else alt
-                    }.filter { it != polished }
-
-                    _speechLocal.update { current ->
-                        val combined = if (current.draftText.isBlank()) {
-                            polished
-                        } else {
-                            "${current.draftText.trimEnd()} $polished"
-                        }
-                        current.copy(
-                            draftText = combined,
-                            partialText = "",
-                            lastCapturedSegment = polished,
-                            alternatives = altList
-                        )
-                    }
-                }
-            },
-            onEnded = {
-                _speechLocal.update { it.copy(partialText = "") }
-            }
+            onResult = { output -> handleRecognitionOutput(output, language, prefs.smartPunctuation) },
+            onEnded = { _speechLocal.update { it.copy(partialText = "", isTranscribingFile = false) } }
         )
+    }
+
+    fun transcribeUploadedAudioDirect() {
+        val uriString = _speechLocal.value.attachedAudioUri ?: run {
+            showToast("Upload an audio file first.")
+            return
+        }
+        val uri = Uri.parse(uriString)
+        val prefs = mainState.value.preferences
+        val language = _speechLocal.value.selectedLanguage
+
+        _speechLocal.update { it.copy(isTranscribingFile = true, partialText = "", alternatives = emptyList()) }
+        val started = speechEngine.transcribeAudioFileDirect(
+            uri = uri,
+            language = language,
+            arabicVariantOverride = prefs.arabicVariantOverride,
+            preferOffline = prefs.preferOfflineSpeech,
+            lockLanguageStrictly = prefs.lockLanguageStrictly,
+            onResult = { output -> handleRecognitionOutput(output, language, prefs.smartPunctuation) },
+            onEnded = { _speechLocal.update { it.copy(partialText = "", isTranscribingFile = false) } }
+        )
+        if (!started) {
+            _speechLocal.update { it.copy(isTranscribingFile = false) }
+        }
+    }
+
+    fun playAndListenHandsFree() {
+        val uriString = _speechLocal.value.attachedAudioUri ?: return
+        if (!speechEngine.isListening.value) {
+            startOrStopListening()
+        }
+        if (!_speechLocal.value.isPlayingAudio) {
+            toggleAudioPlayback(uriString)
+        }
+        showToast("Playing audio & listening hands-free — turn speaker up!")
+    }
+
+    private fun handleRecognitionOutput(
+        output: com.example.speech.RecognitionOutput,
+        language: SpeechLanguage,
+        smartPolish: Boolean
+    ) {
+        if (output.isPartial) {
+            _speechLocal.update { it.copy(partialText = output.primaryText) }
+        } else {
+            val polished = if (smartPolish) {
+                LocalTranscriptPolisher.polish(output.primaryText, language)
+            } else output.primaryText
+            val altList = output.alternatives.map { alt ->
+                if (smartPolish) LocalTranscriptPolisher.polish(alt, language) else alt
+            }.filter { it != polished }
+
+            _speechLocal.update { current ->
+                val combined = if (current.draftText.isBlank()) {
+                    polished
+                } else {
+                    "${current.draftText.trimEnd()} $polished"
+                }
+                current.copy(
+                    draftText = combined,
+                    partialText = "",
+                    lastCapturedSegment = polished,
+                    alternatives = altList
+                )
+            }
+        }
+    }
+
+    fun convertDraftArabiziToArabic() {
+        val current = _speechLocal.value
+        if (current.draftText.isBlank()) {
+            showToast("Type or dictate some Darija Arabizi first.")
+            return
+        }
+        val converted = LocalTranscriptPolisher.convertArabiziToArabic(current.draftText)
+        _speechLocal.update { it.copy(draftText = converted, selectedLanguage = SpeechLanguage.DARIJA) }
+        showToast("Converted Darija words to Arabic script")
     }
 
     fun applyAlternative(alternative: String) {
@@ -372,6 +496,9 @@ class PetalKitViewModel(
                 lastCapturedSegment = "",
                 attachedAudioUri = null,
                 attachedAudioName = null,
+                attachedAudioDurationMs = 0L,
+                attachedAudioSizeLabel = "",
+                audioPositionMs = 0L,
                 editingTranscriptId = null
             )
         }
@@ -390,38 +517,67 @@ class PetalKitViewModel(
     }
 
     fun attachAudioFile(uri: Uri) {
+        stopAudioPlayback()
         try {
             appContext.contentResolver.takePersistableUriPermission(
                 uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
         } catch (_: SecurityException) {
-            // Best-effort persistable read access
+            // Best-effort persistable access
         }
-        val name = queryDisplayName(uri) ?: "Audio memo"
+        val (name, sizeBytes) = queryFileNameAndSize(uri)
+        val durationMs = queryAudioDurationMs(uri)
+        val sizeLabel = formatBytes(sizeBytes)
+
         _speechLocal.update {
-            it.copy(attachedAudioUri = uri.toString(), attachedAudioName = name)
+            it.copy(
+                attachedAudioUri = uri.toString(),
+                attachedAudioName = name ?: "Uploaded audio",
+                attachedAudioDurationMs = durationMs,
+                attachedAudioSizeLabel = sizeLabel,
+                audioPositionMs = 0L,
+                draftTitle = it.draftTitle.ifBlank { (name ?: "Audio Note").substringBeforeLast(".") }
+            )
         }
-        showToast("Attached \"$name\" — play & dictate or save with your note.")
+        showToast("Uploaded \"${name ?: "audio"}\" — ready to play or transcribe.")
     }
 
     fun detachAudioFile() {
         stopAudioPlayback()
-        _speechLocal.update { it.copy(attachedAudioUri = null, attachedAudioName = null) }
+        _speechLocal.update {
+            it.copy(
+                attachedAudioUri = null,
+                attachedAudioName = null,
+                attachedAudioDurationMs = 0L,
+                attachedAudioSizeLabel = "",
+                audioPositionMs = 0L
+            )
+        }
     }
 
     fun toggleAudioPlayback(uriString: String) {
-        if (mediaPlayer?.isPlaying == true) {
-            stopAudioPlayback()
+        val existing = mediaPlayer
+        if (existing != null && _speechLocal.value.isPlayingAudio) {
+            runCatching { existing.pause() }
+            _speechLocal.update { it.copy(isPlayingAudio = false) }
             return
         }
-        stopAudioPlayback()
+        if (existing != null) {
+            runCatching {
+                applyPlaybackSpeed(existing, _speechLocal.value.playbackSpeed)
+                existing.start()
+            }
+            _speechLocal.update { it.copy(isPlayingAudio = true) }
+            return
+        }
+
         try {
             val uri = Uri.parse(uriString)
             mediaPlayer = MediaPlayer().apply {
                 setDataSource(appContext, uri)
                 setOnCompletionListener {
-                    _speechLocal.update { it.copy(isPlayingAudio = false) }
+                    _speechLocal.update { it.copy(isPlayingAudio = false, audioPositionMs = 0L) }
                 }
                 setOnErrorListener { _, _, _ ->
                     _speechLocal.update { it.copy(isPlayingAudio = false) }
@@ -429,12 +585,43 @@ class PetalKitViewModel(
                     true
                 }
                 prepare()
+                if (_speechLocal.value.attachedAudioDurationMs <= 0L) {
+                    _speechLocal.update { it.copy(attachedAudioDurationMs = duration.toLong().coerceAtLeast(0L)) }
+                }
+                applyPlaybackSpeed(this, _speechLocal.value.playbackSpeed)
                 start()
             }
             _speechLocal.update { it.copy(isPlayingAudio = true) }
         } catch (_: Exception) {
             _speechLocal.update { it.copy(isPlayingAudio = false) }
-            showToast("Audio file is unavailable or moved.")
+            showToast("Audio file is unavailable or unsupported.")
+        }
+    }
+
+    fun seekAudioTo(positionMs: Long) {
+        val mp = mediaPlayer ?: return
+        runCatching {
+            val target = positionMs.coerceIn(0L, _speechLocal.value.attachedAudioDurationMs.coerceAtLeast(1L))
+            mp.seekTo(target.toInt())
+            _speechLocal.update { it.copy(audioPositionMs = target) }
+        }
+    }
+
+    fun skipAudioBy(deltaMs: Long) {
+        val target = _speechLocal.value.audioPositionMs + deltaMs
+        seekAudioTo(target)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        _speechLocal.update { it.copy(playbackSpeed = speed) }
+        mediaPlayer?.let { applyPlaybackSpeed(it, speed) }
+    }
+
+    private fun applyPlaybackSpeed(mp: MediaPlayer, speed: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                mp.playbackParams = mp.playbackParams.setSpeed(speed)
+            }
         }
     }
 
@@ -445,7 +632,7 @@ class PetalKitViewModel(
         } catch (_: Exception) {
         } finally {
             mediaPlayer = null
-            _speechLocal.update { it.copy(isPlayingAudio = false) }
+            _speechLocal.update { it.copy(isPlayingAudio = false, audioPositionMs = 0L) }
         }
     }
 
@@ -494,6 +681,7 @@ class PetalKitViewModel(
 
     fun loadTranscriptIntoEditor(transcript: TranscriptEntity) {
         stopAudioPlayback()
+        val dur = transcript.audioUri?.let { runCatching { queryAudioDurationMs(Uri.parse(it)) }.getOrDefault(0L) } ?: 0L
         _speechLocal.update {
             it.copy(
                 editingTranscriptId = transcript.id,
@@ -502,19 +690,19 @@ class PetalKitViewModel(
                 selectedLanguage = SpeechLanguage.fromCode(transcript.languageCode),
                 attachedAudioUri = transcript.audioUri,
                 attachedAudioName = transcript.audioDisplayName,
+                attachedAudioDurationMs = dur,
                 alternatives = emptyList(),
                 partialText = ""
             )
         }
+        _activeSubScreen.value = null
         _activeTab.value = AppTab.VOICE
     }
 
     fun deleteTranscript(id: Long) {
         viewModelScope.launch {
             repository.deleteTranscript(id)
-            if (_speechLocal.value.editingTranscriptId == id) {
-                clearDraft()
-            }
+            if (_speechLocal.value.editingTranscriptId == id) clearDraft()
             showToast("Note removed")
         }
     }
@@ -526,12 +714,10 @@ class PetalKitViewModel(
             repository.addWaterLog(amountMl)
             val updated = mainState.value.todayWaterTotalMl + amountMl
             val goal = mainState.value.preferences.dailyWaterGoalMl
-            val msg = if (updated >= goal) {
-                "+${amountMl}ml logged • Daily goal bloomed!"
-            } else {
-                "+${amountMl}ml logged • Keep sipping"
-            }
-            showToast(msg)
+            showToast(
+                if (updated >= goal) "+${amountMl}ml logged • Daily goal bloomed!"
+                else "+${amountMl}ml logged • Keep sipping"
+            )
         }
     }
 
@@ -544,15 +730,112 @@ class PetalKitViewModel(
     }
 
     fun deleteWaterLog(id: Long) {
-        viewModelScope.launch {
-            repository.deleteWaterLog(id)
-        }
+        viewModelScope.launch { repository.deleteWaterLog(id) }
     }
 
     fun setDailyWaterGoal(goalMl: Int) {
+        viewModelScope.launch { repository.preferencesStore.setDailyWaterGoal(goalMl) }
+    }
+
+    // ---- Sleep Tracker Actions ----
+
+    fun startSleepNow() {
         viewModelScope.launch {
-            repository.preferencesStore.setDailyWaterGoal(goalMl)
+            repository.preferencesStore.setActiveSleepStartMs(System.currentTimeMillis())
+            showToast("Sleep timer started — sweet dreams!")
         }
+    }
+
+    fun finishSleepAndLog(quality: Int, note: String) {
+        val startMs = mainState.value.preferences.activeSleepStartMs
+        val nowMs = System.currentTimeMillis()
+        if (startMs <= 0L) return
+        viewModelScope.launch {
+            repository.addSleepLog(bedTimeMs = startMs, wakeTimeMs = nowMs, quality = quality, note = note)
+            repository.preferencesStore.setActiveSleepStartMs(0L)
+            val mins = ((nowMs - startMs) / 60_000L).toInt().coerceAtLeast(15)
+            showToast("Good morning! Logged ${formatDuration(mins)} of sleep")
+        }
+    }
+
+    fun cancelActiveSleep() {
+        viewModelScope.launch {
+            repository.preferencesStore.setActiveSleepStartMs(0L)
+            showToast("Sleep timer cancelled")
+        }
+    }
+
+    fun logManualSleep(bedHour: Int, bedMin: Int, wakeHour: Int, wakeMin: Int, quality: Int, note: String) {
+        val wakeCal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, wakeHour)
+            set(Calendar.MINUTE, wakeMin)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val bedCal = wakeCal.clone() as Calendar
+        bedCal.set(Calendar.HOUR_OF_DAY, bedHour)
+        bedCal.set(Calendar.MINUTE, bedMin)
+        if (bedCal.timeInMillis >= wakeCal.timeInMillis) {
+            bedCal.add(Calendar.DAY_OF_YEAR, -1)
+        }
+        viewModelScope.launch {
+            repository.addSleepLog(bedCal.timeInMillis, wakeCal.timeInMillis, quality, note)
+            showToast("Sleep night logged offline")
+        }
+    }
+
+    fun deleteSleepLog(id: Long) {
+        viewModelScope.launch {
+            repository.deleteSleepLog(id)
+            showToast("Sleep entry removed")
+        }
+    }
+
+    fun setSleepGoalHours(hours: Float) {
+        viewModelScope.launch { repository.preferencesStore.setSleepGoalHours(hours) }
+    }
+
+    // ---- Demo Tools: Checklist, Mood, Timer ----
+
+    fun addChecklistItem(text: String, tag: String) {
+        if (text.isBlank()) return
+        viewModelScope.launch { repository.addChecklistItem(text, tag) }
+    }
+
+    fun toggleChecklistItem(item: ChecklistItemEntity) {
+        viewModelScope.launch { repository.toggleChecklistItem(item) }
+    }
+
+    fun deleteChecklistItem(id: Long) {
+        viewModelScope.launch { repository.deleteChecklistItem(id) }
+    }
+
+    fun clearCompletedChecklist() {
+        viewModelScope.launch {
+            repository.clearCompletedChecklist()
+            showToast("Cleared checked items")
+        }
+    }
+
+    fun addMoodEntry(moodKey: String, note: String) {
+        viewModelScope.launch {
+            repository.addMoodEntry(moodKey, note)
+            showToast("Check-in saved offline")
+        }
+    }
+
+    fun deleteMoodEntry(id: Long) {
+        viewModelScope.launch { repository.deleteMoodEntry(id) }
+    }
+
+    fun notifyTimerFinished(label: String) {
+        ReminderScheduler.showNotificationNow(
+            context = appContext,
+            title = "$label finished!",
+            body = "Take a gentle pause — your wiwi's timer is done.",
+            notificationId = 7742
+        )
+        showToast("$label finished!")
     }
 
     // ---- Reminders Actions ----
@@ -647,41 +930,73 @@ class PetalKitViewModel(
         }
     }
 
-    private fun queryDisplayName(uri: Uri): String? {
+    private fun queryFileNameAndSize(uri: Uri): Pair<String?, Long> {
         return try {
-            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (idx >= 0) cursor.getString(idx) else null
-                    } else null
-                }
+            appContext.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null, null, null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
+                    val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
+                    name to size
+                } else null to 0L
+            } ?: (null to 0L)
         } catch (_: Exception) {
-            null
+            null to 0L
         }
     }
 
-    private fun buildWeeklyTotals(allLogs: List<WaterLogEntity>): List<DayWaterTotal> {
+    private fun queryAudioDurationMs(uri: Uri): Long {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(appContext, uri)
+            mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            runCatching { mmr.release() }
+        }
+    }
+
+    private fun formatBytes(bytes: Long): String = when {
+        bytes <= 0L -> ""
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
+        else -> String.format(Locale.US, "%.1f MB", bytes / (1024f * 1024f))
+    }
+
+    private fun buildWeeklyWaterTotals(allLogs: List<WaterLogEntity>): List<DayWaterTotal> {
         val cal = Calendar.getInstance()
         val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val labelFmt = SimpleDateFormat("EEE", Locale.US)
         val byDay = allLogs.groupBy { it.dayKey }.mapValues { entry -> entry.value.sumOf { it.amountMl } }
 
-        val days = mutableListOf<DayWaterTotal>()
-        for (offset in 6 downTo 0) {
+        return (6 downTo 0).map { offset ->
             val d = cal.clone() as Calendar
             d.add(Calendar.DAY_OF_YEAR, -offset)
             val date = d.time
             val key = keyFmt.format(date)
-            days.add(
-                DayWaterTotal(
-                    dayKey = key,
-                    label = labelFmt.format(date),
-                    totalMl = byDay[key] ?: 0
-                )
-            )
+            DayWaterTotal(dayKey = key, label = labelFmt.format(date), totalMl = byDay[key] ?: 0)
         }
-        return days
+    }
+
+    private fun buildWeeklySleepTotals(allLogs: List<SleepLogEntity>): List<DaySleepTotal> {
+        val cal = Calendar.getInstance()
+        val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val labelFmt = SimpleDateFormat("EEE", Locale.US)
+        val byDay = allLogs.groupBy { it.dayKey }.mapValues { entry -> entry.value.sumOf { it.durationMinutes } }
+
+        return (6 downTo 0).map { offset ->
+            val d = cal.clone() as Calendar
+            d.add(Calendar.DAY_OF_YEAR, -offset)
+            val date = d.time
+            val key = keyFmt.format(date)
+            DaySleepTotal(dayKey = key, label = labelFmt.format(date), durationMinutes = byDay[key] ?: 0)
+        }
     }
 
     override fun onCleared() {
@@ -697,6 +1012,19 @@ class PetalKitViewModel(
             else -> "${minutes / 60}h ${minutes % 60}m"
         }
 
+        fun formatDuration(totalMinutes: Int): String {
+            val h = totalMinutes / 60
+            val m = totalMinutes % 60
+            return if (h > 0) "${h}h ${m}m" else "${m}m"
+        }
+
+        fun formatMillis(ms: Long): String {
+            val totalSec = (ms / 1000L).coerceAtLeast(0L)
+            val min = totalSec / 60L
+            val sec = totalSec % 60L
+            return String.format(Locale.US, "%d:%02d", min, sec)
+        }
+
         fun formatTime(hour: Int, minute: Int): String {
             val cal = Calendar.getInstance().apply {
                 set(Calendar.HOUR_OF_DAY, hour)
@@ -705,9 +1033,8 @@ class PetalKitViewModel(
             return SimpleDateFormat("HH:mm", Locale.getDefault()).format(cal.time)
         }
 
-        fun formatRelativeTime(timestamp: Long): String {
-            return SimpleDateFormat("MMM d • HH:mm", Locale.getDefault()).format(Date(timestamp))
-        }
+        fun formatRelativeTime(timestamp: Long): String =
+            SimpleDateFormat("MMM d • HH:mm", Locale.getDefault()).format(Date(timestamp))
 
         fun factory(application: Application, repository: PetalKitRepository): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {

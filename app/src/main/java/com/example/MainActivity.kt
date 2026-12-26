@@ -50,20 +50,26 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AppTab
+import com.example.data.SubScreen
 import com.example.overlay.FloatingBubbleController
 import com.example.ui.components.CozyBottomNavBar
 import com.example.ui.components.CozyNavRail
 import com.example.ui.components.FloralWallpaperBackground
 import com.example.ui.components.MiniBubblesOverlay
+import com.example.ui.screens.BoxBreatheScreen
+import com.example.ui.screens.ChecklistToolScreen
 import com.example.ui.screens.HomeToolkitScreen
+import com.example.ui.screens.MoodToolScreen
 import com.example.ui.screens.RemindersScreen
+import com.example.ui.screens.SleepTrackerScreen
 import com.example.ui.screens.SpeechStudioScreen
+import com.example.ui.screens.SplitTipScreen
+import com.example.ui.screens.TeaFocusTimerScreen
+import com.example.ui.screens.ThemesBubbleScreen
+import com.example.ui.screens.UnitConverterScreen
 import com.example.ui.screens.WaterTrackerScreen
-import com.example.ui.theme.CreamCanvas
-import com.example.ui.theme.EspressoInk
-import com.example.ui.theme.MossGreenDeep
+import com.example.ui.theme.LocalPetalPalette
 import com.example.ui.theme.PetalKitTheme
-import com.example.ui.theme.PetalPinkDeep
 import com.example.viewmodel.PetalKitViewModel
 
 class MainActivity : ComponentActivity() {
@@ -82,7 +88,8 @@ class MainActivity : ComponentActivity() {
         handleBubbleIntent(intent)
 
         setContent {
-            PetalKitTheme(darkTheme = false) {
+            val state by appViewModel.mainState.collectAsStateWithLifecycle()
+            PetalKitTheme(themePreset = state.preferences.themePreset) {
                 PetalKitApp(
                     viewModel = appViewModel,
                     onRequestOverlayPermission = {
@@ -114,7 +121,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleBubbleIntent(intent: Intent?) {
-        val tabName = intent?.getStringExtra(FloatingBubbleController.EXTRA_OPEN_TAB) ?: return
+        if (intent == null) return
+        val subName = intent.getStringExtra(FloatingBubbleController.EXTRA_OPEN_SUBSCREEN)
+        if (subName != null) {
+            val sub = SubScreen.entries.firstOrNull { it.name == subName }
+            if (sub != null) {
+                appViewModel.openSubScreen(sub)
+                return
+            }
+        }
+        val tabName = intent.getStringExtra(FloatingBubbleController.EXTRA_OPEN_TAB) ?: return
         val tab = AppTab.entries.firstOrNull { it.name == tabName } ?: return
         appViewModel.selectTab(tab)
     }
@@ -127,6 +143,7 @@ fun PetalKitApp(
     onRequestOverlayPermission: () -> Unit
 ) {
     val context = LocalContext.current
+    val palette = LocalPetalPalette.current
     val state by viewModel.mainState.collectAsStateWithLifecycle()
     val speechState by viewModel.speechState.collectAsStateWithLifecycle()
     val isOverlayRunning by FloatingBubbleController.isRunning.collectAsStateWithLifecycle()
@@ -135,7 +152,6 @@ fun PetalKitApp(
     var showAddToolSlotDialog by remember { mutableStateOf(false) }
     var showOverlayPermissionDialog by remember { mutableStateOf(false) }
 
-    // Automatically start the real 3D overlay bubble if user enabled it & already granted permission
     LaunchedEffect(state.preferences.showMiniBubbles) {
         if (state.preferences.showMiniBubbles && FloatingBubbleController.canDrawOverlays(context)) {
             FloatingBubbleController.start(context)
@@ -161,8 +177,13 @@ fun PetalKitApp(
         }
     }
 
+    // Back from sub-screen closes sub-screen first
+    BackHandler(enabled = state.activeSubScreen != null) {
+        viewModel.openSubScreen(null)
+    }
+
     // Back from secondary tabs returns to Home Toolkit
-    BackHandler(enabled = state.activeTab != AppTab.HOME) {
+    BackHandler(enabled = state.activeSubScreen == null && state.activeTab != AppTab.HOME) {
         viewModel.selectTab(AppTab.HOME)
     }
 
@@ -178,6 +199,8 @@ fun PetalKitApp(
             viewModel.consumeToast()
         }
     }
+
+    val routeKey: Any = state.activeSubScreen ?: state.activeTab
 
     FloralWallpaperBackground {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -197,15 +220,71 @@ fun PetalKitApp(
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                     AnimatedContent(
-                        targetState = state.activeTab,
+                        targetState = routeKey,
                         transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "tab_content"
-                    ) { tab ->
-                        when (tab) {
+                        label = "route_content"
+                    ) { key ->
+                        when (key) {
+                            SubScreen.SLEEP -> SleepTrackerScreen(
+                                state = state,
+                                onBack = { viewModel.openSubScreen(null) },
+                                onStartSleep = viewModel::startSleepNow,
+                                onWakeUp = viewModel::finishSleepAndLog,
+                                onCancelSleep = viewModel::cancelActiveSleep,
+                                onLogManualSleep = viewModel::logManualSleep,
+                                onDeleteSleep = viewModel::deleteSleepLog,
+                                onSetGoalHours = viewModel::setSleepGoalHours
+                            )
+
+                            SubScreen.THEMES -> ThemesBubbleScreen(
+                                currentTheme = state.preferences.themePreset,
+                                bubbleConfig = state.preferences.bubbleCustomization,
+                                isBubbleEnabled = state.preferences.showMiniBubbles,
+                                isOverlayRunning = isOverlayRunning,
+                                onBack = { viewModel.openSubScreen(null) },
+                                onSelectTheme = viewModel::setTheme,
+                                onUpdateBubble = viewModel::updateBubbleCustomization,
+                                onToggleBubble = toggleFloatingBubble
+                            )
+
+                            SubScreen.TIMER -> TeaFocusTimerScreen(
+                                onBack = { viewModel.openSubScreen(null) },
+                                onTimerFinished = viewModel::notifyTimerFinished
+                            )
+
+                            SubScreen.CHECKLIST -> ChecklistToolScreen(
+                                items = state.checklistItems,
+                                onBack = { viewModel.openSubScreen(null) },
+                                onAddItem = viewModel::addChecklistItem,
+                                onToggleItem = viewModel::toggleChecklistItem,
+                                onDeleteItem = viewModel::deleteChecklistItem,
+                                onClearCompleted = viewModel::clearCompletedChecklist
+                            )
+
+                            SubScreen.MOOD -> MoodToolScreen(
+                                entries = state.moodEntries,
+                                onBack = { viewModel.openSubScreen(null) },
+                                onSaveMood = viewModel::addMoodEntry,
+                                onDeleteMood = viewModel::deleteMoodEntry
+                            )
+
+                            SubScreen.BREATHE -> BoxBreatheScreen(
+                                onBack = { viewModel.openSubScreen(null) }
+                            )
+
+                            SubScreen.SPLIT_CALC -> SplitTipScreen(
+                                onBack = { viewModel.openSubScreen(null) }
+                            )
+
+                            SubScreen.UNITS -> UnitConverterScreen(
+                                onBack = { viewModel.openSubScreen(null) }
+                            )
+
                             AppTab.HOME -> HomeToolkitScreen(
                                 state = state,
                                 isOverlayBubbleActive = isOverlayRunning,
                                 onOpenTab = viewModel::selectTab,
+                                onOpenSubScreen = viewModel::openSubScreen,
                                 onQuickSip = { viewModel.logWater(250) },
                                 onToggleFloatingBubble = {
                                     val currentlyOn = isOverlayRunning ||
@@ -228,18 +307,23 @@ fun PetalKitApp(
                                 onToggleLockLanguage = viewModel::setLockLanguageStrictly,
                                 onToggleSmartPunctuation = viewModel::setSmartPunctuation,
                                 onRefreshPacks = viewModel::refreshOfflinePacks,
-                                onDownloadPack = viewModel::downloadOfflinePack,
                                 onOpenVoiceSettings = viewModel::openVoiceSettings,
                                 onStartOrStopListening = viewModel::startOrStopListening,
                                 onApplyAlternative = viewModel::applyAlternative,
                                 onDraftTitleChange = viewModel::updateDraftTitle,
                                 onDraftTextChange = viewModel::updateDraftText,
                                 onPolishDraft = viewModel::polishDraftNow,
+                                onConvertArabizi = viewModel::convertDraftArabiziToArabic,
                                 onClearDraft = viewModel::clearDraft,
                                 onSaveTranscript = viewModel::saveCurrentTranscript,
                                 onAttachAudio = viewModel::attachAudioFile,
                                 onDetachAudio = viewModel::detachAudioFile,
                                 onToggleAudioPlayback = viewModel::toggleAudioPlayback,
+                                onSeekAudio = viewModel::seekAudioTo,
+                                onSkipAudio = viewModel::skipAudioBy,
+                                onSetPlaybackSpeed = viewModel::setPlaybackSpeed,
+                                onTranscribeDirect = viewModel::transcribeUploadedAudioDirect,
+                                onPlayAndListen = viewModel::playAndListenHandsFree,
                                 onClearError = viewModel::clearSpeechError,
                                 onSearchChange = viewModel::setSpeechSearchQuery,
                                 onFilterLanguageChange = viewModel::setSpeechLanguageFilter,
@@ -282,18 +366,19 @@ fun PetalKitApp(
                     // In-app 3D bubble fallback ONLY when system overlay service is not already showing
                     if (state.preferences.showMiniBubbles && !isOverlayRunning) {
                         MiniBubblesOverlay(
+                            customization = state.preferences.bubbleCustomization,
                             expanded = state.bubblesExpanded,
                             todayWaterMl = state.todayWaterTotalMl,
                             goalWaterMl = state.preferences.dailyWaterGoalMl,
                             onToggleExpand = viewModel::toggleBubblesExpanded,
                             onQuickSip = { viewModel.logWater(250) },
                             onOpenMic = { viewModel.selectTab(AppTab.VOICE) },
+                            onOpenSleep = { viewModel.openSubScreen(SubScreen.SLEEP) },
                             onOpenReminders = { viewModel.selectTab(AppTab.REMINDERS) },
                             onAddToolIdea = { showAddToolSlotDialog = true }
                         )
                     }
 
-                    // Snackbar host floating neatly above the bottom nav bar
                     SnackbarHost(
                         hostState = snackbarHostState,
                         modifier = Modifier
@@ -303,8 +388,8 @@ fun PetalKitApp(
                     ) { data ->
                         Snackbar(
                             snackbarData = data,
-                            containerColor = EspressoInk,
-                            contentColor = CreamCanvas,
+                            containerColor = palette.ink,
+                            contentColor = palette.canvas,
                             shape = RoundedCornerShape(18.dp)
                         )
                     }
@@ -329,7 +414,7 @@ fun PetalKitApp(
                         showOverlayPermissionDialog = false
                         onRequestOverlayPermission()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = PetalPinkDeep)
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent)
                 ) {
                     Text("Allow Overlay")
                 }
@@ -356,7 +441,7 @@ fun PetalKitApp(
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
-                        label = { Text("Tool name (e.g. Tea Timer)") },
+                        label = { Text("Tool name (e.g. Grocery List)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -394,7 +479,7 @@ fun PetalKitApp(
                             showAddToolSlotDialog = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MossGreenDeep)
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryAccent)
                 ) {
                     Text("Add Slot")
                 }

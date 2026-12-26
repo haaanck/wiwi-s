@@ -66,35 +66,22 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.AppTab
-import com.example.ui.theme.BlushPill
-import com.example.ui.theme.CreamCanvas
-import com.example.ui.theme.EspressoInk
-import com.example.ui.theme.FrostedFolder
-import com.example.ui.theme.FrostedNav
-import com.example.ui.theme.Marigold
-import com.example.ui.theme.MarigoldSoft
-import com.example.ui.theme.MossGreen
-import com.example.ui.theme.MossGreenSoft
-import com.example.ui.theme.PetalPink
-import com.example.ui.theme.PetalPinkSoft
+import com.example.ui.theme.LocalPetalPalette
 import com.example.ui.theme.SearchEspresso
-import com.example.ui.theme.SkyMist
-import com.example.ui.theme.SkyMistSoft
-import com.example.ui.theme.WarmIconBorder
 
 @Composable
 fun FloralWallpaperBackground(
     modifier: Modifier = Modifier,
-    softVeilAlpha: Float = 0.56f,
     content: @Composable () -> Unit
 ) {
+    val palette = LocalPetalPalette.current
     val previewPainter = if (LocalInspectionMode.current) {
         painterResource(R.drawable.img_floral_bg_1798224956171)
     } else {
         null
     }
 
-    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(modifier = modifier.fillMaxSize().background(palette.canvas)) {
         AsyncImage(
             model = R.drawable.img_floral_bg_1798224956171,
             contentDescription = null,
@@ -103,16 +90,15 @@ fun FloralWallpaperBackground(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
-        // Soft creamy veil keeps the tufted floral rug unmistakable while ensuring high text contrast
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            CreamCanvas.copy(alpha = softVeilAlpha * 0.72f),
-                            CreamCanvas.copy(alpha = softVeilAlpha),
-                            CreamCanvas.copy(alpha = softVeilAlpha * 0.85f)
+                            palette.wallpaperTint.copy(alpha = (palette.wallpaperVeilAlpha * 0.78f).coerceAtMost(0.95f)),
+                            palette.wallpaperTint.copy(alpha = palette.wallpaperVeilAlpha),
+                            palette.wallpaperTint.copy(alpha = (palette.wallpaperVeilAlpha * 0.88f).coerceAtMost(0.95f))
                         )
                     )
                 )
@@ -124,17 +110,18 @@ fun FloralWallpaperBackground(
 @Composable
 fun FrostedFolderCard(
     modifier: Modifier = Modifier,
-    containerColor: Color = FrostedFolder,
-    borderColor: Color = WarmIconBorder.copy(alpha = 0.16f),
+    containerColor: Color? = null,
+    borderColor: Color? = null,
     cornerRadius: Dp = 28.dp,
     contentPadding: Dp = 16.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val palette = LocalPetalPalette.current
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(cornerRadius),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
+        color = containerColor ?: palette.frostedFolder,
+        border = BorderStroke(1.dp, borderColor ?: palette.iconBorder.copy(alpha = 0.22f)),
         shadowElevation = 0.dp
     ) {
         Column(
@@ -155,6 +142,7 @@ fun PastelIconTile(
     badgeText: String? = null,
     testTag: String? = null
 ) {
+    val palette = LocalPetalPalette.current
     val appliedModifier = if (testTag != null) modifier.testTag(testTag) else modifier
 
     Column(
@@ -171,15 +159,15 @@ fun PastelIconTile(
         Box(contentAlignment = Alignment.TopEnd) {
             Box(
                 modifier = Modifier
-                    .size(58.dp)
+                    .size(56.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(BlushPill)
-                    .border(1.4.dp, WarmIconBorder.copy(alpha = 0.72f), RoundedCornerShape(18.dp)),
+                    .background(palette.pill)
+                    .border(1.4.dp, palette.iconBorder.copy(alpha = 0.72f), RoundedCornerShape(18.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(tintBackground),
                     contentAlignment = Alignment.Center
@@ -188,7 +176,7 @@ fun PastelIconTile(
                         imageVector = icon,
                         contentDescription = label,
                         tint = accentColor,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -196,13 +184,12 @@ fun PastelIconTile(
                 Surface(
                     shape = CircleShape,
                     color = accentColor,
-                    border = BorderStroke(1.5.dp, BlushPill),
-                    modifier = Modifier.padding(top = 0.dp, end = 0.dp)
+                    border = BorderStroke(1.5.dp, palette.pill)
                 ) {
                     Text(
                         text = badgeText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
+                        color = if (palette.isDark) palette.canvas else Color.White,
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
@@ -212,7 +199,7 @@ fun PastelIconTile(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = EspressoInk,
+            color = palette.ink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
@@ -228,13 +215,17 @@ fun EspressoSearchPill(
     onMicClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalPetalPalette.current
+    val bg = if (palette.isDark) palette.pill else SearchEspresso.copy(alpha = 0.90f)
+    val textColor = if (palette.isDark) palette.ink else Color(0xFFF7F3E6)
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .height(50.dp)
             .testTag("espresso_search_bar"),
         shape = RoundedCornerShape(26.dp),
-        color = SearchEspresso.copy(alpha = 0.90f),
+        color = bg,
         shadowElevation = 2.dp
     ) {
         Row(
@@ -246,7 +237,7 @@ fun EspressoSearchPill(
             Icon(
                 imageVector = Icons.Filled.Search,
                 contentDescription = "Search",
-                tint = CreamCanvas.copy(alpha = 0.85f),
+                tint = textColor.copy(alpha = 0.85f),
                 modifier = Modifier.size(20.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
@@ -255,7 +246,7 @@ fun EspressoSearchPill(
                     Text(
                         text = placeholder,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = CreamCanvas.copy(alpha = 0.75f),
+                        color = textColor.copy(alpha = 0.72f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -265,10 +256,10 @@ fun EspressoSearchPill(
                     onValueChange = onQueryChange,
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = CreamCanvas,
+                        color = textColor,
                         fontWeight = FontWeight.Medium
                     ),
-                    cursorBrush = SolidColor(PetalPink),
+                    cursorBrush = SolidColor(palette.primaryMain),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -277,7 +268,7 @@ fun EspressoSearchPill(
                     Icon(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = "Clear search",
-                        tint = CreamCanvas.copy(alpha = 0.85f),
+                        tint = textColor.copy(alpha = 0.85f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -289,7 +280,7 @@ fun EspressoSearchPill(
                     Icon(
                         imageVector = Icons.Filled.Mic,
                         contentDescription = "Quick voice dictation",
-                        tint = CreamCanvas.copy(alpha = 0.9f),
+                        tint = textColor.copy(alpha = 0.9f),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -304,14 +295,15 @@ fun CozyBottomNavBar(
     onSelectTab: (AppTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalPetalPalette.current
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         shape = RoundedCornerShape(30.dp),
-        color = FrostedNav,
-        border = BorderStroke(1.dp, WarmIconBorder.copy(alpha = 0.22f)),
+        color = palette.frostedNav,
+        border = BorderStroke(1.dp, palette.iconBorder.copy(alpha = 0.25f)),
         shadowElevation = 4.dp
     ) {
         Row(
@@ -323,7 +315,7 @@ fun CozyBottomNavBar(
         ) {
             AppTab.entries.forEach { tab ->
                 val selected = tab == activeTab
-                val (selectedIcon, unselectedIcon, accent, pillBg) = tabVisuals(tab)
+                val (selectedIcon, unselectedIcon, accent, pillBg) = tabVisuals(tab, palette)
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -339,13 +331,13 @@ fun CozyBottomNavBar(
                         Icon(
                             imageVector = if (selected) selectedIcon else unselectedIcon,
                             contentDescription = null,
-                            tint = if (selected) accent else EspressoInk.copy(alpha = 0.6f),
+                            tint = if (selected) accent else palette.ink.copy(alpha = 0.6f),
                             modifier = Modifier.size(22.dp)
                         )
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) accent else EspressoInk.copy(alpha = 0.65f),
+                            color = if (selected) accent else palette.ink.copy(alpha = 0.65f),
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1
                         )
@@ -362,14 +354,15 @@ fun CozyNavRail(
     onSelectTab: (AppTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalPetalPalette.current
     NavigationRail(
         modifier = modifier.padding(vertical = 8.dp),
-        containerColor = FrostedNav
+        containerColor = palette.frostedNav
     ) {
         Spacer(modifier = Modifier.height(12.dp))
         AppTab.entries.forEach { tab ->
             val selected = tab == activeTab
-            val (selectedIcon, unselectedIcon, accent, pillBg) = tabVisuals(tab)
+            val (selectedIcon, unselectedIcon, accent, pillBg) = tabVisuals(tab, palette)
             NavigationRailItem(
                 selected = selected,
                 onClick = { onSelectTab(tab) },
@@ -384,8 +377,8 @@ fun CozyNavRail(
                     selectedIconColor = accent,
                     selectedTextColor = accent,
                     indicatorColor = pillBg,
-                    unselectedIconColor = EspressoInk.copy(alpha = 0.6f),
-                    unselectedTextColor = EspressoInk.copy(alpha = 0.6f)
+                    unselectedIconColor = palette.ink.copy(alpha = 0.6f),
+                    unselectedTextColor = palette.ink.copy(alpha = 0.6f)
                 ),
                 modifier = Modifier.testTag("rail_${tab.name.lowercase()}")
             )
@@ -400,23 +393,31 @@ data class TabVisual(
     val pillBg: Color
 )
 
-private fun tabVisuals(tab: AppTab): TabVisual = when (tab) {
-    AppTab.HOME -> TabVisual(Icons.Filled.GridView, Icons.Outlined.GridView, EspressoInk, BlushPill)
-    AppTab.VOICE -> TabVisual(Icons.Filled.Mic, Icons.Outlined.Mic, Color(0xFFA94D6A), PetalPinkSoft)
-    AppTab.WATER -> TabVisual(Icons.Filled.WaterDrop, Icons.Outlined.WaterDrop, Color(0xFF35647D), SkyMistSoft)
-    AppTab.REMINDERS -> TabVisual(Icons.Filled.Notifications, Icons.Outlined.Notifications, Color(0xFF8E5516), MarigoldSoft)
+private fun tabVisuals(tab: AppTab, palette: com.example.ui.theme.PetalPalette): TabVisual = when (tab) {
+    AppTab.HOME -> TabVisual(Icons.Filled.GridView, Icons.Outlined.GridView, palette.ink, palette.pill)
+    AppTab.VOICE -> TabVisual(Icons.Filled.Mic, Icons.Outlined.Mic, palette.primaryAccent, palette.primarySoft)
+    AppTab.WATER -> TabVisual(Icons.Filled.WaterDrop, Icons.Outlined.WaterDrop, palette.tertiaryAccent, palette.tertiarySoft)
+    AppTab.REMINDERS -> TabVisual(Icons.Filled.Notifications, Icons.Outlined.Notifications, palette.warmAccent, palette.warmSoft)
 }
 
-fun slotTintPair(tintKey: String): Pair<Color, Color> = when (tintKey) {
-    "green" -> MossGreen to MossGreenSoft
-    "blue" -> SkyMist to SkyMistSoft
-    "marigold" -> Marigold to MarigoldSoft
-    else -> PetalPink to PetalPinkSoft
+@Composable
+fun slotTintPair(tintKey: String): Pair<Color, Color> {
+    val palette = LocalPetalPalette.current
+    return when (tintKey) {
+        "green" -> palette.secondaryMain to palette.secondarySoft
+        "blue" -> palette.tertiaryMain to palette.tertiarySoft
+        "marigold" -> palette.warmMain to palette.warmSoft
+        else -> palette.primaryMain to palette.primarySoft
+    }
 }
 
-fun slotIconColor(tintKey: String): Color = when (tintKey) {
-    "green" -> Color(0xFF4E6B22)
-    "blue" -> Color(0xFF35647D)
-    "marigold" -> Color(0xFF8E5516)
-    else -> Color(0xFFA94D6A)
+@Composable
+fun slotIconColor(tintKey: String): Color {
+    val palette = LocalPetalPalette.current
+    return when (tintKey) {
+        "green" -> palette.secondaryAccent
+        "blue" -> palette.tertiaryAccent
+        "marigold" -> palette.warmAccent
+        else -> palette.primaryAccent
+    }
 }

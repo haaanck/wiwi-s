@@ -55,8 +55,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -69,18 +69,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.ui.components.FrostedFolderCard
-import com.example.ui.theme.BlushPill
-import com.example.ui.theme.CocoaMuted
-import com.example.ui.theme.EspressoInk
-import com.example.ui.theme.LinenCard
-import com.example.ui.theme.MossGreenDeep
-import com.example.ui.theme.MossGreenSoft
-import com.example.ui.theme.PetalPink
-import com.example.ui.theme.PetalPinkDeep
-import com.example.ui.theme.SkyMist
-import com.example.ui.theme.SkyMistDeep
-import com.example.ui.theme.SkyMistSoft
-import com.example.ui.theme.WarmIconBorder
+import com.example.ui.theme.LocalPetalPalette
 import com.example.viewmodel.PetalKitMainState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -97,6 +86,7 @@ fun WaterTrackerScreen(
     onSetGoal: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalPetalPalette.current
     val goal = state.preferences.dailyWaterGoalMl.coerceAtLeast(500)
     val rawRatio = (state.todayWaterTotalMl.toFloat() / goal.toFloat()).coerceIn(0f, 1f)
     val animatedFill by animateFloatAsState(
@@ -122,7 +112,7 @@ fun WaterTrackerScreen(
 
                 FrostedFolderCard(
                     modifier = Modifier.fillMaxWidth(),
-                    containerColor = LinenCard.copy(alpha = 0.92f),
+                    containerColor = palette.card.copy(alpha = 0.94f),
                     contentPadding = 18.dp
                 ) {
                     Row(
@@ -134,7 +124,6 @@ fun WaterTrackerScreen(
                             modifier = Modifier.size(116.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            // Drawn rounded cup gauge with gentle wave line
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 val w = size.width
                                 val h = size.height
@@ -145,7 +134,7 @@ fun WaterTrackerScreen(
                                     quadraticTo(w * 0.5f, h * 0.96f, w * 0.22f, h * 0.9f)
                                     close()
                                 }
-                                drawPath(cupPath, color = SkyMistSoft)
+                                drawPath(cupPath, color = palette.tertiarySoft)
                                 clipPath(cupPath) {
                                     val fillTop = h * (0.9f - animatedFill * 0.74f)
                                     val wave = Path().apply {
@@ -159,11 +148,10 @@ fun WaterTrackerScreen(
                                         lineTo(w, h)
                                         close()
                                     }
-                                    drawPath(wave, color = SkyMist)
-                                    // Tiny floating petal dot
+                                    drawPath(wave, color = palette.tertiaryMain)
                                     if (animatedFill > 0.08f) {
                                         drawCircle(
-                                            color = PetalPink,
+                                            color = palette.primaryMain,
                                             radius = 7f,
                                             center = Offset(w * 0.62f, fillTop - 1f)
                                         )
@@ -171,15 +159,15 @@ fun WaterTrackerScreen(
                                 }
                                 drawPath(
                                     path = cupPath,
-                                    color = WarmIconBorder.copy(alpha = 0.65f),
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4f)
+                                    color = palette.iconBorder.copy(alpha = 0.65f),
+                                    style = Stroke(width = 4f)
                                 )
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = "${(rawRatio * 100).toInt()}%",
                                     style = MaterialTheme.typography.headlineMedium,
-                                    color = EspressoInk
+                                    color = palette.ink
                                 )
                             }
                         }
@@ -202,30 +190,30 @@ fun WaterTrackerScreen(
                                 Text(
                                     text = "Water Bloom",
                                     style = MaterialTheme.typography.headlineMedium,
-                                    color = EspressoInk
+                                    color = palette.ink
                                 )
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = "${state.todayWaterTotalMl} ml",
                                 style = MaterialTheme.typography.headlineLarge,
-                                color = SkyMistDeep
+                                color = palette.tertiaryAccent
                             )
                             Text(
                                 text = "of $goal ml daily goal",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = CocoaMuted
+                                color = palette.inkMuted
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             val remaining = (goal - state.todayWaterTotalMl).coerceAtLeast(0)
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (remaining == 0) MossGreenSoft else SkyMistSoft
+                                color = if (remaining == 0) palette.secondarySoft else palette.tertiarySoft
                             ) {
                                 Text(
                                     text = if (remaining == 0) "Daily goal complete!" else "$remaining ml left today",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (remaining == 0) MossGreenDeep else SkyMistDeep,
+                                    color = if (remaining == 0) palette.secondaryAccent else palette.tertiaryAccent,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
@@ -242,7 +230,7 @@ fun WaterTrackerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Quick Sip", style = MaterialTheme.typography.titleLarge, color = EspressoInk)
+                        Text("Quick Sip", style = MaterialTheme.typography.titleLarge, color = palette.ink)
                         if (state.todayWaterLogs.isNotEmpty()) {
                             TextButton(
                                 onClick = onUndoLast,
@@ -262,8 +250,8 @@ fun WaterTrackerScreen(
                         listOf(150, 250, 350, 500).forEach { ml ->
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
-                                color = SkyMistSoft,
-                                border = BorderStroke(1.dp, SkyMistDeep.copy(alpha = 0.25f)),
+                                color = palette.tertiarySoft,
+                                border = BorderStroke(1.dp, palette.tertiaryAccent.copy(alpha = 0.25f)),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(58.dp)
@@ -278,13 +266,13 @@ fun WaterTrackerScreen(
                                     Icon(
                                         imageVector = Icons.Filled.WaterDrop,
                                         contentDescription = "Add $ml ml",
-                                        tint = SkyMistDeep,
+                                        tint = palette.tertiaryAccent,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = "+${ml}ml",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = EspressoInk,
+                                        color = palette.ink,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -307,7 +295,7 @@ fun WaterTrackerScreen(
             // Daily Goal Picker
             item {
                 FrostedFolderCard(modifier = Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                    Text("Daily Goal", style = MaterialTheme.typography.titleMedium, color = EspressoInk)
+                    Text("Daily Goal", style = MaterialTheme.typography.titleMedium, color = palette.ink)
                     Spacer(modifier = Modifier.height(8.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -319,8 +307,8 @@ fun WaterTrackerScreen(
                                 onClick = { onSetGoal(target) },
                                 label = { Text("${target / 1000.0}L") },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = SkyMistSoft,
-                                    selectedLabelColor = SkyMistDeep
+                                    selectedContainerColor = palette.tertiarySoft,
+                                    selectedLabelColor = palette.tertiaryAccent
                                 )
                             )
                         }
@@ -328,10 +316,10 @@ fun WaterTrackerScreen(
                 }
             }
 
-            // 7-day cozy pastel bar chart
+            // 7-day pastel bar chart
             item {
                 FrostedFolderCard(modifier = Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                    Text("Last 7 Days", style = MaterialTheme.typography.titleLarge, color = EspressoInk)
+                    Text("Last 7 Days", style = MaterialTheme.typography.titleLarge, color = palette.ink)
                     Spacer(modifier = Modifier.height(12.dp))
                     val maxBar = (state.weeklyWaterTotals.maxOfOrNull { it.totalMl } ?: goal).coerceAtLeast(goal)
                     Row(
@@ -352,18 +340,17 @@ fun WaterTrackerScreen(
                                         .width(22.dp)
                                         .height(88.dp)
                                 ) {
-                                    // Track
                                     drawRoundRect(
-                                        color = BlushPill,
+                                        color = palette.pill,
                                         cornerRadius = CornerRadius(12f, 12f),
                                         size = size
                                     )
                                     val barH = size.height * frac
                                     drawRoundRect(
                                         color = when {
-                                            day.totalMl >= goal -> Color(0xFF93B652)
-                                            isToday -> SkyMistDeep
-                                            else -> SkyMist
+                                            day.totalMl >= goal -> palette.secondaryMain
+                                            isToday -> palette.tertiaryAccent
+                                            else -> palette.tertiaryMain
                                         },
                                         topLeft = Offset(0f, size.height - barH),
                                         size = Size(size.width, barH),
@@ -374,7 +361,7 @@ fun WaterTrackerScreen(
                                 Text(
                                     text = day.label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isToday) EspressoInk else CocoaMuted,
+                                    color = if (isToday) palette.ink else palette.inkMuted,
                                     fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
                                     textAlign = TextAlign.Center
                                 )
@@ -389,7 +376,7 @@ fun WaterTrackerScreen(
                 Text(
                     text = "Today's Sips (${state.todayWaterLogs.size})",
                     style = MaterialTheme.typography.titleLarge,
-                    color = EspressoInk,
+                    color = palette.ink,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
             }
@@ -400,7 +387,7 @@ fun WaterTrackerScreen(
                         Text(
                             text = "No water logged yet today. Tap a cup above or use the mini water bubble anytime!",
                             style = MaterialTheme.typography.bodySmall,
-                            color = CocoaMuted
+                            color = palette.inkMuted
                         )
                     }
                 }
@@ -411,8 +398,8 @@ fun WaterTrackerScreen(
                     }
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = LinenCard.copy(alpha = 0.92f),
-                        border = BorderStroke(1.dp, WarmIconBorder.copy(alpha = 0.2f)),
+                        color = palette.card.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, palette.iconBorder.copy(alpha = 0.2f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -424,13 +411,13 @@ fun WaterTrackerScreen(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(SkyMistSoft),
+                                    .background(palette.tertiarySoft),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     Icons.Filled.WaterDrop,
                                     contentDescription = null,
-                                    tint = SkyMistDeep,
+                                    tint = palette.tertiaryAccent,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -438,19 +425,19 @@ fun WaterTrackerScreen(
                                 Text(
                                     text = "${log.amountMl} ml",
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = EspressoInk
+                                    color = palette.ink
                                 )
                                 Text(
                                     text = "Logged at $timeStr",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = CocoaMuted
+                                    color = palette.inkMuted
                                 )
                             }
                             IconButton(onClick = { onDeleteLog(log.id) }) {
                                 Icon(
                                     Icons.Filled.DeleteOutline,
                                     contentDescription = "Delete sip log",
-                                    tint = PetalPinkDeep,
+                                    tint = palette.primaryAccent,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -483,7 +470,7 @@ fun WaterTrackerScreen(
                         if (ml > 0) onLogWater(ml)
                         showCustomDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = SkyMistDeep)
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.tertiaryAccent)
                 ) {
                     Text("Log Sip")
                 }
