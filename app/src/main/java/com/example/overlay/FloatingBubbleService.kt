@@ -32,6 +32,7 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -41,6 +42,7 @@ import com.example.R
 import com.example.data.AppTab
 import com.example.data.BubbleCustomization
 import com.example.data.BubbleIconStyle
+import com.example.data.BubbleTool
 import com.example.data.PetalKitDatabase
 import com.example.data.PetalKitRepository
 import com.example.data.PreferencesStore
@@ -62,6 +64,7 @@ import kotlin.math.sin
 object FloatingBubbleController {
     const val EXTRA_OPEN_TAB = "extra_open_tab"
     const val EXTRA_OPEN_SUBSCREEN = "extra_open_subscreen"
+    const val EXTRA_OPEN_ADD_SLOT = "extra_open_add_slot"
     const val ACTION_STOP = "com.example.action.STOP_BUBBLE"
 
     private val _isRunning = MutableStateFlow(false)
@@ -119,7 +122,7 @@ class FloatingBubbleService : Service() {
 
     private var anchorContainer: FrameLayout? = null
     private var anchorParams: WindowManager.LayoutParams? = null
-    private var menuContainer: LinearLayout? = null
+    private var menuContainer: View? = null
     private var menuParams: WindowManager.LayoutParams? = null
     private var anchorBubble: Bubble3DView? = null
 
@@ -412,23 +415,65 @@ class FloatingBubbleService : Service() {
             setPadding(dp(4), dp(4), dp(4), dp(4))
         }
 
-        val items = listOf(
-            Triple("+250 ml Water", BubbleSymbol.DROP, Color.parseColor("#9AC3D9")) to {
-                logWaterFromOverlay(250)
-                collapseMenu()
-            },
-            Triple("Speech Studio", BubbleSymbol.MIC, Color.parseColor("#EEA6B9")) to {
-                openAppTab(AppTab.VOICE)
-                collapseMenu()
-            },
-            Triple("Sleep Garden", BubbleSymbol.MOON, Color.parseColor("#C5A8E0")) to {
-                openSubScreen(SubScreen.SLEEP)
-                collapseMenu()
-            },
-            Triple("Reminders", BubbleSymbol.BELL, Color.parseColor("#F1AE5D")) to {
-                openAppTab(AppTab.REMINDERS)
-                collapseMenu()
-            },
+        val toolItems: List<Pair<Triple<String, BubbleSymbol, Int>, () -> Unit>> =
+            currentConfig.enabledTools.map { tool ->
+                when (tool) {
+                    BubbleTool.WATER -> Triple("+250 ml Water", BubbleSymbol.DROP, Color.parseColor("#9AC3D9")) to {
+                        logWaterFromOverlay(250)
+                        collapseMenu()
+                    }
+                    BubbleTool.VOICE -> Triple("Speech Studio", BubbleSymbol.MIC, Color.parseColor("#EEA6B9")) to {
+                        openAppTab(AppTab.VOICE)
+                        collapseMenu()
+                    }
+                    BubbleTool.SLEEP -> Triple("Sleep Garden", BubbleSymbol.MOON, Color.parseColor("#C5A8E0")) to {
+                        openSubScreen(SubScreen.SLEEP)
+                        collapseMenu()
+                    }
+                    BubbleTool.REMINDERS -> Triple("Reminders", BubbleSymbol.BELL, Color.parseColor("#F1AE5D")) to {
+                        openAppTab(AppTab.REMINDERS)
+                        collapseMenu()
+                    }
+                    BubbleTool.TIMER -> Triple("Tea Timer", BubbleSymbol.TIMER, Color.parseColor("#93B652")) to {
+                        openSubScreen(SubScreen.TIMER)
+                        collapseMenu()
+                    }
+                    BubbleTool.CHECKLIST -> Triple("Checklist", BubbleSymbol.CHECKLIST, Color.parseColor("#A9CCA0")) to {
+                        openSubScreen(SubScreen.CHECKLIST)
+                        collapseMenu()
+                    }
+                    BubbleTool.MOOD -> Triple("Mood Check-In", BubbleSymbol.HEART, Color.parseColor("#F0B4C5")) to {
+                        openSubScreen(SubScreen.MOOD)
+                        collapseMenu()
+                    }
+                    BubbleTool.BREATHE -> Triple("Box Breathe", BubbleSymbol.BREATHE, Color.parseColor("#9ACBD6")) to {
+                        openSubScreen(SubScreen.BREATHE)
+                        collapseMenu()
+                    }
+                    BubbleTool.SPLIT_CALC -> Triple("Split & Tip", BubbleSymbol.CALC, Color.parseColor("#E8BC82")) to {
+                        openSubScreen(SubScreen.SPLIT_CALC)
+                        collapseMenu()
+                    }
+                    BubbleTool.UNITS -> Triple("Unit Converter", BubbleSymbol.UNITS, Color.parseColor("#C2B5DF")) to {
+                        openSubScreen(SubScreen.UNITS)
+                        collapseMenu()
+                    }
+                    BubbleTool.SOUNDS -> Triple("Ambient Sounds", BubbleSymbol.SOUNDS, Color.parseColor("#9ACBD6")) to {
+                        openSubScreen(SubScreen.SOUNDS)
+                        collapseMenu()
+                    }
+                    BubbleTool.THEMES -> Triple("Themes & Bubble", BubbleSymbol.STAR, Color.parseColor("#E7B8C8")) to {
+                        openSubScreen(SubScreen.THEMES)
+                        collapseMenu()
+                    }
+                    BubbleTool.ADD_SLOT -> Triple("Add Tool Slot", BubbleSymbol.ADD, Color.parseColor("#93B652")) to {
+                        openAddSlotDialog()
+                        collapseMenu()
+                    }
+                }
+            }
+
+        val items = toolItems + listOf(
             Triple("Open wiwi's", BubbleSymbol.HOME, Color.parseColor("#93B652")) to {
                 openAppTab(AppTab.HOME)
                 collapseMenu()
@@ -452,13 +497,23 @@ class FloatingBubbleService : Service() {
                 .alpha(1f)
                 .scaleX(1f)
                 .scaleY(1f)
-                .setStartDelay((idx * 28).toLong())
+                .setStartDelay((idx.coerceAtMost(8) * 24).toLong())
                 .setDuration(200L)
                 .setInterpolator(OvershootInterpolator(1.5f))
                 .start()
         }
 
-        val estimatedMenuHeight = dp(6 * 54 + 14)
+        val maxAllowedHeight = (screenH - dp(156)).coerceAtLeast(dp(220))
+        val estimatedMenuHeight = (items.size * dp(54) + dp(14)).coerceAtMost(maxAllowedHeight)
+        val menuRoot: View = if (items.size > 7) {
+            ScrollView(this).apply {
+                isVerticalScrollBarEnabled = false
+                addView(column)
+            }
+        } else {
+            column
+        }
+
         val menuY = (aParams.y - estimatedMenuHeight + dp(4)).let { candidate ->
             if (candidate < dp(48)) (aParams.y + aParams.height + dp(6)).coerceAtMost(screenH - estimatedMenuHeight - dp(24))
             else candidate
@@ -466,7 +521,7 @@ class FloatingBubbleService : Service() {
 
         val mParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            if (items.size > 7) estimatedMenuHeight else WindowManager.LayoutParams.WRAP_CONTENT,
             overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
@@ -476,12 +531,12 @@ class FloatingBubbleService : Service() {
             y = menuY.coerceAtLeast(dp(32))
         }
 
-        menuContainer = column
+        menuContainer = menuRoot
         menuParams = mParams
         isExpanded = true
         anchorBubble?.symbol = BubbleSymbol.CLOSE
         anchorBubble?.invalidate()
-        runCatching { windowManager.addView(column, mParams) }
+        runCatching { windowManager.addView(menuRoot, mParams) }
     }
 
     private fun build3DMenuRow(
@@ -568,6 +623,14 @@ class FloatingBubbleService : Service() {
         startActivity(intent)
     }
 
+    private fun openAddSlotDialog() {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(FloatingBubbleController.EXTRA_OPEN_ADD_SLOT, true)
+        }
+        startActivity(intent)
+    }
+
     override fun onDestroy() {
         floatAnimator?.cancel()
         collapseMenu()
@@ -594,7 +657,10 @@ class FloatingBubbleService : Service() {
         )
 }
 
-enum class BubbleSymbol { PETAL, DROP, MIC, BELL, HOME, CLOSE, HEART, STAR, MOON }
+enum class BubbleSymbol {
+    PETAL, DROP, MIC, BELL, HOME, CLOSE, HEART, STAR, MOON,
+    TIMER, CHECKLIST, BREATHE, CALC, UNITS, SOUNDS, ADD
+}
 
 class Bubble3DView(
     context: Context,
@@ -799,6 +865,68 @@ class Bubble3DView(
                 iconPaint.strokeWidth = s * 0.22f
                 canvas.drawLine(cx - s * 0.52f, cy - s * 0.52f, cx + s * 0.52f, cy + s * 0.52f, iconPaint)
                 canvas.drawLine(cx + s * 0.52f, cy - s * 0.52f, cx - s * 0.52f, cy + s * 0.52f, iconPaint)
+            }
+            BubbleSymbol.TIMER -> {
+                iconPaint.color = Color.parseColor("#4E6B22")
+                iconPaint.style = Paint.Style.STROKE
+                iconPaint.strokeWidth = s * 0.18f
+                canvas.drawCircle(cx, cy + s * 0.08f, s * 0.68f, iconPaint)
+                canvas.drawLine(cx - s * 0.28f, cy - s * 0.80f, cx + s * 0.28f, cy - s * 0.80f, iconPaint)
+                canvas.drawLine(cx, cy + s * 0.08f, cx, cy - s * 0.30f, iconPaint)
+                canvas.drawLine(cx, cy + s * 0.08f, cx + s * 0.30f, cy + s * 0.22f, iconPaint)
+            }
+            BubbleSymbol.CHECKLIST -> {
+                iconPaint.color = Color.parseColor("#3E623C")
+                iconPaint.style = Paint.Style.STROKE
+                iconPaint.strokeWidth = s * 0.18f
+                canvas.drawLine(cx - s * 0.65f, cy - s * 0.42f, cx - s * 0.42f, cy - s * 0.20f, iconPaint)
+                canvas.drawLine(cx - s * 0.42f, cy - s * 0.20f, cx - s * 0.16f, cy - s * 0.56f, iconPaint)
+                canvas.drawLine(cx + s * 0.06f, cy - s * 0.38f, cx + s * 0.68f, cy - s * 0.38f, iconPaint)
+                canvas.drawLine(cx - s * 0.62f, cy + s * 0.12f, cx + s * 0.68f, cy + s * 0.12f, iconPaint)
+                canvas.drawLine(cx - s * 0.62f, cy + s * 0.56f, cx + s * 0.68f, cy + s * 0.56f, iconPaint)
+            }
+            BubbleSymbol.BREATHE -> {
+                iconPaint.color = Color.parseColor("#2E6674")
+                iconPaint.style = Paint.Style.STROKE
+                iconPaint.strokeWidth = s * 0.18f
+                canvas.drawLine(cx - s * 0.72f, cy - s * 0.32f, cx + s * 0.52f, cy - s * 0.32f, iconPaint)
+                canvas.drawLine(cx - s * 0.72f, cy + s * 0.10f, cx + s * 0.72f, cy + s * 0.10f, iconPaint)
+                canvas.drawLine(cx - s * 0.52f, cy + s * 0.52f, cx + s * 0.34f, cy + s * 0.52f, iconPaint)
+            }
+            BubbleSymbol.CALC -> {
+                iconPaint.color = Color.parseColor("#7E5320")
+                iconPaint.style = Paint.Style.STROKE
+                iconPaint.strokeWidth = s * 0.17f
+                canvas.drawLine(cx - s * 0.66f, cy - s * 0.36f, cx - s * 0.18f, cy - s * 0.36f, iconPaint)
+                canvas.drawLine(cx - s * 0.42f, cy - s * 0.60f, cx - s * 0.42f, cy - s * 0.12f, iconPaint)
+                canvas.drawLine(cx + s * 0.18f, cy - s * 0.36f, cx + s * 0.66f, cy - s * 0.36f, iconPaint)
+                canvas.drawLine(cx - s * 0.66f, cy + s * 0.24f, cx + s * 0.66f, cy + s * 0.24f, iconPaint)
+                canvas.drawLine(cx - s * 0.66f, cy + s * 0.56f, cx + s * 0.66f, cy + s * 0.56f, iconPaint)
+            }
+            BubbleSymbol.UNITS -> {
+                iconPaint.color = Color.parseColor("#54457A")
+                iconPaint.style = Paint.Style.STROKE
+                iconPaint.strokeWidth = s * 0.18f
+                canvas.drawLine(cx - s * 0.68f, cy - s * 0.28f, cx + s * 0.62f, cy - s * 0.28f, iconPaint)
+                canvas.drawLine(cx + s * 0.32f, cy - s * 0.56f, cx + s * 0.64f, cy - s * 0.28f, iconPaint)
+                canvas.drawLine(cx + s * 0.68f, cy + s * 0.30f, cx - s * 0.62f, cy + s * 0.30f, iconPaint)
+                canvas.drawLine(cx - s * 0.32f, cy + s * 0.58f, cx - s * 0.64f, cy + s * 0.30f, iconPaint)
+            }
+            BubbleSymbol.ADD -> {
+                iconPaint.color = Color.parseColor("#4E6B22")
+                iconPaint.style = Paint.Style.STROKE
+                iconPaint.strokeWidth = s * 0.22f
+                canvas.drawLine(cx - s * 0.60f, cy, cx + s * 0.60f, cy, iconPaint)
+                canvas.drawLine(cx, cy - s * 0.60f, cx, cy + s * 0.60f, iconPaint)
+            }
+            BubbleSymbol.SOUNDS -> {
+                iconPaint.color = Color.parseColor("#2E6E7E")
+                iconPaint.style = Paint.Style.STROKE
+                iconPaint.strokeWidth = s * 0.19f
+                canvas.drawLine(cx - s * 0.56f, cy - s * 0.22f, cx - s * 0.56f, cy + s * 0.22f, iconPaint)
+                canvas.drawLine(cx - s * 0.20f, cy - s * 0.58f, cx - s * 0.20f, cy + s * 0.58f, iconPaint)
+                canvas.drawLine(cx + s * 0.20f, cy - s * 0.36f, cx + s * 0.20f, cy + s * 0.36f, iconPaint)
+                canvas.drawLine(cx + s * 0.56f, cy - s * 0.62f, cx + s * 0.56f, cy + s * 0.62f, iconPaint)
             }
         }
     }

@@ -35,6 +35,7 @@ data class AppPreferences(
     val bubbleIconStyleId: String = BubbleIconStyle.PETAL.id,
     val bubbleBobAnimation: Boolean = true,
     val bubbleEdgeSnap: Boolean = true,
+    val bubbleEnabledToolIds: List<String> = BubbleTool.defaultIds,
     val sleepGoalHours: Float = 8f,
     val activeSleepStartMs: Long = 0L,
     val hasSeededDemoItems: Boolean = false
@@ -47,7 +48,8 @@ data class AppPreferences(
             paletteId = bubblePaletteId,
             iconStyleId = bubbleIconStyleId,
             bobAnimation = bubbleBobAnimation,
-            edgeSnap = bubbleEdgeSnap
+            edgeSnap = bubbleEdgeSnap,
+            enabledToolIds = bubbleEnabledToolIds
         )
 }
 
@@ -70,6 +72,7 @@ class PreferencesStore(private val context: Context) {
         val BUBBLE_ICON = stringPreferencesKey("bubble_icon_style_id")
         val BUBBLE_BOB = booleanPreferencesKey("bubble_bob_anim")
         val BUBBLE_SNAP = booleanPreferencesKey("bubble_edge_snap")
+        val BUBBLE_TOOLS = stringPreferencesKey("bubble_enabled_tools")
         val SLEEP_GOAL = floatPreferencesKey("sleep_goal_hours")
         val ACTIVE_SLEEP_START = longPreferencesKey("active_sleep_start_ms")
         val SEEDED_DEMO = booleanPreferencesKey("seeded_demo_items")
@@ -94,6 +97,12 @@ class PreferencesStore(private val context: Context) {
             bubbleIconStyleId = prefs[Keys.BUBBLE_ICON] ?: BubbleIconStyle.PETAL.id,
             bubbleBobAnimation = prefs[Keys.BUBBLE_BOB] ?: true,
             bubbleEdgeSnap = prefs[Keys.BUBBLE_SNAP] ?: true,
+            bubbleEnabledToolIds = prefs[Keys.BUBBLE_TOOLS]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { BubbleTool.fromId(it) != null }
+                ?.takeIf { it.isNotEmpty() }
+                ?: BubbleTool.defaultIds,
             sleepGoalHours = prefs[Keys.SLEEP_GOAL] ?: 8f,
             activeSleepStartMs = prefs[Keys.ACTIVE_SLEEP_START] ?: 0L,
             hasSeededDemoItems = prefs[Keys.SEEDED_DEMO] ?: false
@@ -151,6 +160,10 @@ class PreferencesStore(private val context: Context) {
             it[Keys.BUBBLE_ICON] = customization.iconStyleId
             it[Keys.BUBBLE_BOB] = customization.bobAnimation
             it[Keys.BUBBLE_SNAP] = customization.edgeSnap
+            it[Keys.BUBBLE_TOOLS] = customization.enabledToolIds
+                .filter { id -> BubbleTool.fromId(id) != null }
+                .ifEmpty { listOf(BubbleTool.WATER.id) }
+                .joinToString(",")
         }
     }
 

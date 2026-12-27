@@ -91,7 +91,7 @@ private val MintTeaPalette = PetalPalette(
     warmAccent = Color(0xFFA9556C),
     warmSoft = Color(0xFFF8E5EB),
     warmMain = Color(0xFFEC9EB3),
-    wallpaperVeilAlpha = 0.72f,
+    wallpaperVeilAlpha = 0.34f,
     wallpaperTint = Color(0xFFEBF4EC)
 )
 
@@ -118,7 +118,7 @@ private val LavenderDuskPalette = PetalPalette(
     warmAccent = Color(0xFF9C5E73),
     warmSoft = Color(0xFFF8E4EC),
     warmMain = Color(0xFFE9A6BD),
-    wallpaperVeilAlpha = 0.76f,
+    wallpaperVeilAlpha = 0.36f,
     wallpaperTint = Color(0xFFF3ECFA)
 )
 
@@ -145,7 +145,7 @@ private val SunsetPeachPalette = PetalPalette(
     warmAccent = Color(0xFFA6681B),
     warmSoft = Color(0xFFFEEFD8),
     warmMain = Color(0xFFF3B86A),
-    wallpaperVeilAlpha = 0.74f,
+    wallpaperVeilAlpha = 0.38f,
     wallpaperTint = Color(0xFFFCEFE4)
 )
 
@@ -172,7 +172,7 @@ private val CocoaNightPalette = PetalPalette(
     warmAccent = Color(0xFFF5BC71),
     warmSoft = Color(0xFF4D3922),
     warmMain = Color(0xFFF1AE5D),
-    wallpaperVeilAlpha = 0.88f,
+    wallpaperVeilAlpha = 0.40f,
     wallpaperTint = Color(0xFF201A16)
 )
 

@@ -1,12 +1,14 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.Save
@@ -59,6 +62,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -129,6 +133,9 @@ fun SpeechStudioScreen(
     onToggleSmartPunctuation: (Boolean) -> Unit,
     onRefreshPacks: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
+    onBuildSystemVoiceIntent: () -> Intent,
+    onSystemVoiceResult: (List<String>) -> Unit,
+    onToggleReadAloud: () -> Unit,
     onStartOrStopListening: () -> Unit,
     onApplyAlternative: (String) -> Unit,
     onDraftTitleChange: (String) -> Unit,
@@ -172,6 +179,28 @@ fun SpeechStudioScreen(
     ) { uri ->
         if (uri != null) {
             onAttachAudio(uri)
+        }
+    }
+
+    val systemVoiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                .orEmpty()
+            if (matches.isNotEmpty()) {
+                onSystemVoiceResult(matches)
+            }
+        }
+    }
+
+    val launchDeviceVoiceDialog: () -> Unit = {
+        try {
+            systemVoiceLauncher.launch(onBuildSystemVoiceIntent())
+        } catch (_: Exception) {
+            onShowMessage("No built-in voice popup found — opening Voice Settings.")
+            onOpenVoiceSettings()
         }
     }
 
@@ -248,7 +277,7 @@ fun SpeechStudioScreen(
                                 color = palette.ink
                             )
                             Text(
-                                text = "7 built-in languages • Dictate or upload audio",
+                                text = "English • Français • الدارجة المغربية",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.inkMuted
                             )
@@ -279,7 +308,7 @@ fun SpeechStudioScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Built-in Languages",
+                            text = "Languages",
                             style = MaterialTheme.typography.titleSmall,
                             color = palette.ink
                         )
@@ -299,7 +328,7 @@ fun SpeechStudioScreen(
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
-                                    text = "Ready • No extra download",
+                                    text = "Ready offline",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = palette.secondaryAccent
                                 )
@@ -309,10 +338,11 @@ fun SpeechStudioScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    LazyRow(
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(SpeechLanguage.entries, key = { it.name }) { lang ->
+                        SpeechLanguage.entries.forEach { lang ->
                             val selected = lang == speechState.selectedLanguage
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
@@ -322,13 +352,13 @@ fun SpeechStudioScreen(
                                     color = if (selected) palette.primaryAccent else palette.iconBorder.copy(alpha = 0.25f)
                                 ),
                                 modifier = Modifier
-                                    .widthIn(min = 84.dp)
+                                    .weight(1f)
                                     .height(60.dp)
                                     .clickable { onSelectLanguage(lang) }
                                     .testTag("lang_chip_${lang.name.lowercase()}")
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
                                     verticalArrangement = Arrangement.Center,
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
@@ -389,12 +419,10 @@ fun SpeechStudioScreen(
                             Text(
                                 text = when (currentPack) {
                                     is OfflinePackState.Installed ->
-                                        if (currentPack.isFallback)
-                                            "Using built-in ${currentPack.activeLocale} engine"
-                                        else "Built-in ${speechState.selectedLanguage.label} ready (${currentPack.activeLocale})"
+                                        "${speechState.activeEngineName} • ${currentPack.activeLocale}"
                                     is OfflinePackState.Checking -> "Preparing ${speechState.selectedLanguage.label}…"
                                     is OfflinePackState.Unavailable -> currentPack.reason
-                                    else -> "Built-in ${speechState.selectedLanguage.label} ready"
+                                    else -> "${speechState.activeEngineName} ready"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.ink,
@@ -775,6 +803,21 @@ fun SpeechStudioScreen(
                             textAlign = TextAlign.Center
                         )
 
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { ensureMicPermission(launchDeviceVoiceDialog) },
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.testTag("launch_device_voice_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.RecordVoiceOver,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Activate Built-In Device Voice")
+                        }
+
                         AnimatedVisibility(visible = speechState.partialText.isNotBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -807,23 +850,30 @@ fun SpeechStudioScreen(
                                     .fillMaxWidth()
                                     .padding(top = 10.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = speechState.errorMessage.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = palette.ink,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(onClick = onClearError) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = "Dismiss alert",
-                                            modifier = Modifier.size(18.dp),
-                                            tint = palette.ink
+                                Column(modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 6.dp, end = 4.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = speechState.errorMessage.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.ink,
+                                            modifier = Modifier.weight(1f)
                                         )
+                                        IconButton(onClick = onClearError) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Dismiss alert",
+                                                modifier = Modifier.size(18.dp),
+                                                tint = palette.ink
+                                            )
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            onClearError()
+                                            ensureMicPermission(launchDeviceVoiceDialog)
+                                        }
+                                    ) {
+                                        Text("Use Built-In Voice Popup", color = palette.primaryAccent)
                                     }
                                 }
                             }
@@ -948,6 +998,16 @@ fun SpeechStudioScreen(
                             Text("Arabizi → AR")
                         }
                         IconButton(
+                            onClick = onToggleReadAloud,
+                            modifier = Modifier.testTag("read_aloud_transcript_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (speechState.isSpeakingAloud) Icons.Filled.Stop else Icons.Filled.VolumeUp,
+                                contentDescription = if (speechState.isSpeakingAloud) "Stop reading aloud" else "Read note aloud with device voice",
+                                tint = if (speechState.isSpeakingAloud) palette.primaryAccent else palette.ink
+                            )
+                        }
+                        IconButton(
                             onClick = {
                                 if (speechState.draftText.isNotBlank()) {
                                     copyToClipboard(context, speechState.draftText)
@@ -1048,7 +1108,7 @@ fun SpeechStudioScreen(
                                 color = palette.ink
                             )
                             Text(
-                                text = "Speak or upload audio in 7 built-in languages and save your notes locally.",
+                                text = "Speak or upload audio in English, French, or Moroccan Darija and save your notes locally.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.inkMuted,
                                 textAlign = TextAlign.Center
@@ -1156,7 +1216,7 @@ fun SpeechStudioScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Built-in Languages & Accuracy",
+                        text = "Languages & Accuracy",
                         style = MaterialTheme.typography.headlineSmall,
                         color = palette.ink
                     )
@@ -1166,7 +1226,7 @@ fun SpeechStudioScreen(
                 }
 
                 Text(
-                    text = "All 7 languages use your phone's built-in speech recognizer immediately without extra in-app downloads.",
+                    text = "Configured exclusively for English, French, and Moroccan Darija with offline formatting and Arabizi → Arabic conversion.",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.inkMuted
                 )
@@ -1228,7 +1288,7 @@ fun SpeechStudioScreen(
 
                 SettingSwitchRow(
                     title = "Prefer offline recognizer",
-                    subtitle = "Prioritizes on-device engine whenever Android supports it",
+                    subtitle = "Prioritizes on-device engine with zero network calls",
                     checked = preferences.preferOfflineSpeech,
                     onCheckedChange = onTogglePreferOffline
                 )
@@ -1244,13 +1304,20 @@ fun SpeechStudioScreen(
                     checked = preferences.smartPunctuation,
                     onCheckedChange = onToggleSmartPunctuation
                 )
-
+                HorizontalDivider(color = palette.iconBorder.copy(alpha = 0.2f))
+                Text(
+                    text = "Active engine: ${speechState.activeEngineName}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.inkMuted
+                )
                 OutlinedButton(
                     onClick = onOpenVoiceSettings,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("open_voice_settings_btn")
                 ) {
-                    Text("Open Android Voice Input Settings")
+                    Icon(Icons.Filled.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Open Device Voice Settings")
                 }
             }
         }

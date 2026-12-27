@@ -2,12 +2,14 @@ package com.example.speech
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import android.speech.RecognitionListener
+import android.speech.RecognitionService
 import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
@@ -54,6 +56,55 @@ class OfflineSpeechEngine(private val context: Context) {
     private val _lastResolvedLocale = MutableStateFlow<String?>(null)
     val lastResolvedLocale: StateFlow<String?> = _lastResolvedLocale.asStateFlow()
 
+    private val _activeEngineName = MutableStateFlow("Device voice engine")
+    val activeEngineName: StateFlow<String> = _activeEngineName.asStateFlow()
+
+    private var didFallbackThisSession = false
+
+    init {
+        refreshDetectedEngineName()
+    }
+
+    private fun refreshDetectedEngineName() {
+        val label = runCatching {
+            val pm = appContext.packageManager
+            val query = Intent(RecognitionService.SERVICE_INTERFACE)
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentServices(query, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentServices(query, 0)
+            }
+            resolved.firstOrNull()?.loadLabel(pm)?.toString()
+        }.getOrNull()
+        if (!label.isNullOrBlank()) {
+            _activeEngineName.value = label
+        }
+    }
+
+    fun buildSystemVoiceIntent(
+        language: SpeechLanguage,
+        arabicVariantOverride: String,
+        preferOffline: Boolean,
+        lockLanguageStrictly: Boolean
+    ): Intent {
+        val requestedLocale = if (language == SpeechLanguage.DARIJA) arabicVariantOverride else language.code
+        return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, requestedLocale)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, requestedLocale)
+            if (lockLanguageStrictly) {
+                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, requestedLocale)
+            }
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            putExtra(
+                RecognizerIntent.EXTRA_PROMPT,
+                "Speak in ${language.nativeLabel}…"
+            )
+        }
+    }
+
     fun isRecognizerAvailable(): Boolean {
         val standard = SpeechRecognizer.isRecognitionAvailable(appContext)
         val onDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -68,6 +119,7 @@ class OfflineSpeechEngine(private val context: Context) {
      * Checks which languages are already built in on the device without forcing downloads.
      */
     fun checkAllLanguagePacks(arabicPreferredVariant: String = "ar-MA") {
+        refreshDetectedEngineName()
         if (!isRecognizerAvailable()) {
             _packStatuses.value = SpeechLanguage.entries.associateWith {
                 OfflinePackState.Unavailable("No built-in speech service found on this device.")
@@ -216,12 +268,14 @@ class OfflineSpeechEngine(private val context: Context) {
         onResult: (RecognitionOutput) -> Unit,
         onEnded: () -> Unit
     ) {
+        didFallbackThisSession = false
         startRecognitionInternal(
             language = language,
             arabicVariantOverride = arabicVariantOverride,
             preferOffline = preferOffline,
             lockLanguageStrictly = lockLanguageStrictly,
             audioFileUri = null,
+            forceSystemEngine = false,
             onResult = onResult,
             onEnded = onEnded
         )
@@ -251,6 +305,7 @@ class OfflineSpeechEngine(private val context: Context) {
             preferOffline = preferOffline,
             lockLanguageStrictly = lockLanguageStrictly,
             audioFileUri = uri,
+            forceSystemEngine = false,
             onResult = onResult,
             onEnded = onEnded
         )
@@ -262,6 +317,7 @@ class OfflineSpeechEngine(private val context: Context) {
         preferOffline: Boolean,
         lockLanguageStrictly: Boolean,
         audioFileUri: Uri?,
+        forceSystemEngine: Boolean,
         onResult: (RecognitionOutput) -> Unit,
         onEnded: () -> Unit
     ): Boolean {
@@ -280,7 +336,7 @@ class OfflineSpeechEngine(private val context: Context) {
             SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
 
         try {
-            recognizer = if (preferOffline && canUseOnDevice) {
+            recognizer = if (!forceSystemEngine && preferOffline && canUseOnDevice) {
                 usingOnDeviceRecognizer = true
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
             } else {
@@ -289,7 +345,20 @@ class OfflineSpeechEngine(private val context: Context) {
             }
             _usingOnDeviceEngine.value = usingOnDeviceRecognizer
         } catch (e: Exception) {
-            _errorMessage.value = "Speech recognizer could not start: ${e.localizedMessage ?: "unknown error"}"
+            if (!forceSystemEngine && SpeechRecognizer.isRecognitionAvailable(appContext)) {
+                didFallbackThisSession = true
+                return startRecognitionInternal(
+                    language = language,
+                    arabicVariantOverride = arabicVariantOverride,
+                    preferOffline = preferOffline,
+                    lockLanguageStrictly = lockLanguageStrictly,
+                    audioFileUri = audioFileUri,
+                    forceSystemEngine = true,
+                    onResult = onResult,
+                    onEnded = onEnded
+                )
+            }
+            _errorMessage.value = "Built-in speech recognizer could not start. Tap \"Device Voice\" below to launch Android's voice engine directly."
             onEnded()
             return false
         }
@@ -332,6 +401,33 @@ class OfflineSpeechEngine(private val context: Context) {
                 _rmsLevel.value = 0f
                 closeActivePfd()
                 val isFileMode = audioFileUri != null
+
+                // Automatically fall back to the device's built-in system SpeechRecognizer
+                // if the strict on-device instance isn't initialized for this locale yet.
+                val shouldFallbackToSystem = !isFileMode &&
+                    usingOnDeviceRecognizer &&
+                    !didFallbackThisSession &&
+                    SpeechRecognizer.isRecognitionAvailable(appContext) &&
+                    (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+                        error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                        error == SpeechRecognizer.ERROR_CLIENT ||
+                        error == SpeechRecognizer.ERROR_SERVER)
+
+                if (shouldFallbackToSystem) {
+                    didFallbackThisSession = true
+                    startRecognitionInternal(
+                        language = language,
+                        arabicVariantOverride = arabicVariantOverride,
+                        preferOffline = preferOffline,
+                        lockLanguageStrictly = false,
+                        audioFileUri = null,
+                        forceSystemEngine = true,
+                        onResult = onResult,
+                        onEnded = onEnded
+                    )
+                    return
+                }
+
                 _errorMessage.value = if (isFileMode) {
                     "This device's built-in engine couldn't decode that file directly (code $error). Use Play & Listen to transcribe it hands-free as it plays."
                 } else {
@@ -529,7 +625,29 @@ object LocalTranscriptPolisher {
         "zwin" to "زوين",
         "zwina" to "زوينة",
         "kbir" to "كبير",
-        "sghir" to "صغير"
+        "sghir" to "صغير",
+        "kidayr" to "كيداير",
+        "kidayra" to "كيدايرة",
+        "wash" to "واش",
+        "wach" to "واش",
+        "blati" to "بلاتي",
+        "sbah" to "صباح",
+        "lkhir" to "الخير",
+        "masa" to "مساء",
+        "tsbah" to "تصبح",
+        "koulchi" to "كلشي",
+        "kolchi" to "كلشي",
+        "haja" to "حاجة",
+        "dima" to "ديما",
+        "chwiya" to "شوية",
+        "shwiya" to "شوية",
+        "bzzaf" to "بزاف",
+        "n3as" to "نعاس",
+        "naas" to "نعاس",
+        "fayq" to "فايق",
+        "fayqa" to "فايقة",
+        "ghzal" to "غزال",
+        "ghzala" to "غزالة"
     )
 
     fun convertArabiziToArabic(input: String): String {

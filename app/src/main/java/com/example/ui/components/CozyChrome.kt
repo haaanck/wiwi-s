@@ -66,8 +66,17 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.AppTab
+import com.example.data.AppThemePreset
 import com.example.ui.theme.LocalPetalPalette
 import com.example.ui.theme.SearchEspresso
+
+fun themeBackgroundRes(preset: AppThemePreset): Int = when (preset) {
+    AppThemePreset.FLORAL_RUG -> R.drawable.img_floral_bg_1798224956171
+    AppThemePreset.MINT_TEA -> R.drawable.img_bg_mint_tea_1798334929354
+    AppThemePreset.LAVENDER_DUSK -> R.drawable.img_bg_lavender_1798334930116
+    AppThemePreset.SUNSET_PEACH -> R.drawable.img_bg_sunset_peach_1798334930492
+    AppThemePreset.COCOA_NIGHT -> R.drawable.img_bg_cocoa_night_1798334930852
+}
 
 @Composable
 fun FloralWallpaperBackground(
@@ -75,15 +84,16 @@ fun FloralWallpaperBackground(
     content: @Composable () -> Unit
 ) {
     val palette = LocalPetalPalette.current
+    val bgRes = themeBackgroundRes(palette.preset)
     val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_floral_bg_1798224956171)
+        painterResource(bgRes)
     } else {
         null
     }
 
     Box(modifier = modifier.fillMaxSize().background(palette.canvas)) {
         AsyncImage(
-            model = R.drawable.img_floral_bg_1798224956171,
+            model = bgRes,
             contentDescription = null,
             placeholder = previewPainter,
             error = previewPainter,

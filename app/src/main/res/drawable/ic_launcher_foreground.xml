@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_petalkit_foreground_1798224953147"
+        android:drawable="@drawable/ic_leaf_foreground_1798334929253"
         android:gravity="center" />
 </layer-list>

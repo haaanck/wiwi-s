@@ -481,7 +481,7 @@ fun SleepTrackerScreen(
                     ) {
                         SleepTimeStepper("Hour", bedH.toString().padStart(2, '0'), { bedH = (bedH + 23) % 24 }, { bedH = (bedH + 1) % 24 })
                         Text(":", style = MaterialTheme.typography.headlineMedium)
-                        SleepTimeStepper("Min", bedM.toString().padStart(2, '0'), { bedM = (bedM + 45) % 60 }, { bedM = (bedM + 15) % 60 })
+                        SleepTimeStepper("Min", bedM.toString().padStart(2, '0'), { bedM = (bedM + 59) % 60 }, { bedM = (bedM + 1) % 60 })
                     }
                     Text("Wake time", style = MaterialTheme.typography.labelLarge)
                     Row(
@@ -491,7 +491,7 @@ fun SleepTrackerScreen(
                     ) {
                         SleepTimeStepper("Hour", wakeH.toString().padStart(2, '0'), { wakeH = (wakeH + 23) % 24 }, { wakeH = (wakeH + 1) % 24 })
                         Text(":", style = MaterialTheme.typography.headlineMedium)
-                        SleepTimeStepper("Min", wakeM.toString().padStart(2, '0'), { wakeM = (wakeM + 45) % 60 }, { wakeM = (wakeM + 15) % 60 })
+                        SleepTimeStepper("Min", wakeM.toString().padStart(2, '0'), { wakeM = (wakeM + 59) % 60 }, { wakeM = (wakeM + 1) % 60 })
                     }
                     Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
                         (1..5).forEach { star ->

@@ -12,6 +12,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.audio.AmbientLayer
+import com.example.audio.AmbientPreset
+import com.example.audio.AmbientSoundEngine
+import com.example.audio.AmbientSoundState
 import com.example.data.AppPreferences
 import com.example.data.AppTab
 import com.example.data.AppThemePreset
@@ -32,6 +36,8 @@ import com.example.data.WaterLogEntity
 import com.example.reminders.ReminderScheduler
 import com.example.speech.LocalTranscriptPolisher
 import com.example.speech.OfflineSpeechEngine
+import com.example.speech.OfflineVoiceReader
+import com.example.speech.RecognitionOutput
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -63,9 +69,11 @@ data class SpeechUiState(
     val isPlayingAudio: Boolean = false,
     val isListening: Boolean = false,
     val isTranscribingFile: Boolean = false,
+    val isSpeakingAloud: Boolean = false,
     val rmsLevel: Float = 0f,
     val errorMessage: String? = null,
     val usingOnDeviceEngine: Boolean = false,
+    val activeEngineName: String = "Device voice engine",
     val packStatuses: Map<SpeechLanguage, OfflinePackState> = SpeechLanguage.entries.associateWith {
         OfflinePackState.Installed(it.code, isFallback = false)
     },
@@ -102,6 +110,9 @@ class PetalKitViewModel(
 
     private val appContext: Context = application.applicationContext
     val speechEngine = OfflineSpeechEngine(appContext)
+    private val voiceReader = OfflineVoiceReader(appContext)
+    private val ambientSoundEngine = AmbientSoundEngine()
+    val ambientState: StateFlow<AmbientSoundState> = ambientSoundEngine.state
 
     private val _activeTab = MutableStateFlow(AppTab.HOME)
     private val _activeSubScreen = MutableStateFlow<SubScreen?>(null)
@@ -188,7 +199,9 @@ class PetalKitViewModel(
         speechEngine.rmsLevel,
         speechEngine.errorMessage,
         speechEngine.packStatuses,
-        speechEngine.usingOnDeviceEngine
+        speechEngine.usingOnDeviceEngine,
+        speechEngine.activeEngineName,
+        voiceReader.isSpeaking
     ) { values: Array<Any?> ->
         val local = values[0] as SpeechUiState
         val listening = values[1] as Boolean
@@ -197,13 +210,17 @@ class PetalKitViewModel(
         @Suppress("UNCHECKED_CAST")
         val packs = values[4] as Map<SpeechLanguage, OfflinePackState>
         val onDevice = values[5] as Boolean
+        val engineName = values[6] as String
+        val speaking = values[7] as Boolean
 
         local.copy(
             isListening = listening,
             rmsLevel = rms,
             errorMessage = err,
             packStatuses = packs,
-            usingOnDeviceEngine = onDevice
+            usingOnDeviceEngine = onDevice,
+            activeEngineName = engineName,
+            isSpeakingAloud = speaking
         )
     }.stateIn(
         scope = viewModelScope,
@@ -237,6 +254,16 @@ class PetalKitViewModel(
                     }
                 }
                 delay(250L)
+            }
+        }
+        // Sleep timer ticker for ambient sound mixer
+        viewModelScope.launch {
+            while (isActive) {
+                delay(1000L)
+                val finished = ambientSoundEngine.tickTimerSecond()
+                if (finished) {
+                    showToast("Ambient sound faded out softly")
+                }
             }
         }
         refreshOfflinePacks()
@@ -353,6 +380,45 @@ class PetalKitViewModel(
         if (!speechEngine.openVoiceSettings()) {
             showToast("Could not open device Voice Settings.")
         }
+    }
+
+    fun buildSystemVoiceIntent(): Intent {
+        val prefs = mainState.value.preferences
+        val language = _speechLocal.value.selectedLanguage
+        return speechEngine.buildSystemVoiceIntent(
+            language = language,
+            arabicVariantOverride = prefs.arabicVariantOverride,
+            preferOffline = prefs.preferOfflineSpeech,
+            lockLanguageStrictly = prefs.lockLanguageStrictly
+        )
+    }
+
+    fun handleSystemVoiceResult(matches: List<String>) {
+        if (matches.isEmpty()) return
+        val prefs = mainState.value.preferences
+        val language = _speechLocal.value.selectedLanguage
+        handleRecognitionOutput(
+            output = RecognitionOutput(
+                primaryText = matches.first().trim(),
+                alternatives = matches.drop(1).map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+                isPartial = false
+            ),
+            language = language,
+            smartPolish = prefs.smartPunctuation
+        )
+    }
+
+    fun toggleReadDraftAloud() {
+        if (voiceReader.isSpeaking.value) {
+            voiceReader.stop()
+            return
+        }
+        val text = _speechLocal.value.draftText.trim()
+        if (text.isEmpty()) {
+            showToast("Dictate or type a note to read aloud.")
+            return
+        }
+        voiceReader.speak(text, _speechLocal.value.selectedLanguage)
     }
 
     fun startOrStopListening() {
@@ -753,7 +819,7 @@ class PetalKitViewModel(
         viewModelScope.launch {
             repository.addSleepLog(bedTimeMs = startMs, wakeTimeMs = nowMs, quality = quality, note = note)
             repository.preferencesStore.setActiveSleepStartMs(0L)
-            val mins = ((nowMs - startMs) / 60_000L).toInt().coerceAtLeast(15)
+            val mins = ((nowMs - startMs) / 60_000L).toInt().coerceAtLeast(1)
             showToast("Good morning! Logged ${formatDuration(mins)} of sleep")
         }
     }
@@ -836,6 +902,40 @@ class PetalKitViewModel(
             notificationId = 7742
         )
         showToast("$label finished!")
+    }
+
+    // ---- Ambient Sounds Actions ----
+
+    fun toggleAmbientPlayPause() {
+        ambientSoundEngine.togglePlayPause()
+    }
+
+    fun toggleAmbientLayer(layer: AmbientLayer) {
+        ambientSoundEngine.toggleLayer(layer)
+    }
+
+    fun setAmbientLayerVolume(layer: AmbientLayer, volume: Float) {
+        ambientSoundEngine.setLayerVolume(layer, volume)
+    }
+
+    fun setAmbientMasterVolume(volume: Float) {
+        ambientSoundEngine.setMasterVolume(volume)
+    }
+
+    fun applyAmbientPreset(preset: AmbientPreset) {
+        ambientSoundEngine.applyPreset(preset, autoPlay = true)
+        showToast("Playing ${preset.title}")
+    }
+
+    fun clearAmbientLayers() {
+        ambientSoundEngine.clearAllLayers()
+    }
+
+    fun setAmbientSleepTimerMinutes(minutes: Int) {
+        ambientSoundEngine.setSleepTimerMinutes(minutes)
+        if (minutes > 0 && !ambientSoundEngine.state.value.isPlaying) {
+            ambientSoundEngine.togglePlayPause()
+        }
     }
 
     // ---- Reminders Actions ----
@@ -1003,6 +1103,8 @@ class PetalKitViewModel(
         super.onCleared()
         stopAudioPlayback()
         speechEngine.release()
+        voiceReader.release()
+        ambientSoundEngine.release()
     }
 
     companion object {

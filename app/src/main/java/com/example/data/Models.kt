@@ -38,42 +38,6 @@ enum class SpeechLanguage(
         shortBadge = "AR-MA",
         isRtl = true,
         hintText = "برك على الميكرو وهضر بالدارجة بشوية…"
-    ),
-    SPANISH(
-        code = "es-ES",
-        fallbackCodes = listOf("es-MX", "es-US", "es"),
-        label = "Spanish",
-        nativeLabel = "Español",
-        shortBadge = "ES",
-        isRtl = false,
-        hintText = "Toca el micrófono y habla con calma…"
-    ),
-    GERMAN(
-        code = "de-DE",
-        fallbackCodes = listOf("de-AT", "de-CH", "de"),
-        label = "German",
-        nativeLabel = "Deutsch",
-        shortBadge = "DE",
-        isRtl = false,
-        hintText = "Tippe auf das Mikrofon und sprich ruhig…"
-    ),
-    ITALIAN(
-        code = "it-IT",
-        fallbackCodes = listOf("it"),
-        label = "Italian",
-        nativeLabel = "Italiano",
-        shortBadge = "IT",
-        isRtl = false,
-        hintText = "Tocca il microfono e parla con calma…"
-    ),
-    PORTUGUESE(
-        code = "pt-BR",
-        fallbackCodes = listOf("pt-PT", "pt"),
-        label = "Portuguese",
-        nativeLabel = "Português",
-        shortBadge = "PT",
-        isRtl = false,
-        hintText = "Toque no microfone e fale naturalmente…"
     );
 
     companion object {
@@ -142,16 +106,41 @@ enum class BubbleIconStyle(val id: String, val label: String) {
     }
 }
 
+enum class BubbleTool(val id: String, val label: String, val shortLabel: String) {
+    WATER("water", "+250ml Water", "Water"),
+    VOICE("voice", "Speech Studio", "Speech"),
+    SLEEP("sleep", "Sleep Garden", "Sleep"),
+    REMINDERS("reminders", "Reminders", "Chimes"),
+    TIMER("timer", "Tea Timer", "Timer"),
+    CHECKLIST("checklist", "Checklist", "List"),
+    MOOD("mood", "Mood Check-In", "Mood"),
+    BREATHE("breathe", "Box Breathe", "Breathe"),
+    SPLIT_CALC("split_calc", "Split & Tip", "Split"),
+    UNITS("units", "Unit Converter", "Units"),
+    SOUNDS("sounds", "Ambient Sounds", "Sounds"),
+    THEMES("themes", "Themes & Bubble", "Themes"),
+    ADD_SLOT("add_slot", "Add Tool Slot", "Add Slot");
+
+    companion object {
+        val defaultTools: List<BubbleTool> = listOf(WATER, VOICE, SLEEP, SOUNDS, REMINDERS, TIMER)
+        val defaultIds: List<String> = defaultTools.map { it.id }
+        fun fromId(id: String): BubbleTool? = entries.firstOrNull { it.id == id }
+    }
+}
+
 data class BubbleCustomization(
     val sizeDp: Int = 68,
     val opacity: Float = 0.96f,
     val paletteId: String = BubblePalette.PETAL.id,
     val iconStyleId: String = BubbleIconStyle.PETAL.id,
     val bobAnimation: Boolean = true,
-    val edgeSnap: Boolean = true
+    val edgeSnap: Boolean = true,
+    val enabledToolIds: List<String> = BubbleTool.defaultIds
 ) {
     val palette: BubblePalette get() = BubblePalette.fromId(paletteId)
     val iconStyle: BubbleIconStyle get() = BubbleIconStyle.fromId(iconStyleId)
+    val enabledTools: List<BubbleTool>
+        get() = enabledToolIds.mapNotNull { BubbleTool.fromId(it) }.ifEmpty { listOf(BubbleTool.WATER) }
 }
 
 @Entity(tableName = "transcripts")
@@ -254,5 +243,6 @@ enum class SubScreen(val title: String) {
     MOOD("Mood & Gratitude"),
     BREATHE("Box Breathe"),
     SPLIT_CALC("Split & Tip"),
-    UNITS("Unit Converter")
+    UNITS("Unit Converter"),
+    SOUNDS("Ambient Sounds")
 }

@@ -30,7 +30,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Mood
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.SelfImprovement
+import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -48,21 +61,44 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.data.AppThemePreset
 import com.example.data.BubbleCustomization
 import com.example.data.BubbleIconStyle
 import com.example.data.BubblePalette
+import com.example.data.BubbleTool
 import com.example.ui.components.FrostedFolderCard
 import com.example.ui.components.Glossy3DBubbleSphere
 import com.example.ui.components.bubbleStyleIcon
+import com.example.ui.components.themeBackgroundRes
 import com.example.ui.theme.EspressoInk
 import com.example.ui.theme.LocalPetalPalette
 import com.example.ui.theme.paletteForTheme
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+fun bubbleToolIcon(tool: BubbleTool): ImageVector = when (tool) {
+    BubbleTool.WATER -> Icons.Filled.WaterDrop
+    BubbleTool.VOICE -> Icons.Filled.Mic
+    BubbleTool.SLEEP -> Icons.Filled.Bedtime
+    BubbleTool.REMINDERS -> Icons.Filled.NotificationsActive
+    BubbleTool.TIMER -> Icons.Filled.Timer
+    BubbleTool.CHECKLIST -> Icons.Filled.Checklist
+    BubbleTool.MOOD -> Icons.Filled.Mood
+    BubbleTool.BREATHE -> Icons.Filled.SelfImprovement
+    BubbleTool.SPLIT_CALC -> Icons.Filled.Calculate
+    BubbleTool.UNITS -> Icons.Filled.Straighten
+    BubbleTool.SOUNDS -> Icons.Filled.GraphicEq
+    BubbleTool.THEMES -> Icons.Filled.Palette
+    BubbleTool.ADD_SLOT -> Icons.Filled.Add
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -90,6 +126,7 @@ fun ThemesBubbleScreen(
     )
     val phase = if (bubbleConfig.bobAnimation) rawPhase else 0f
     val bobOffset = if (bubbleConfig.bobAnimation) (sin(phase.toDouble()) * 4.0).dp else 0.dp
+    val enabledIds = bubbleConfig.enabledTools.map { it.id }.toSet()
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -110,20 +147,25 @@ fun ThemesBubbleScreen(
                     }
                     Column {
                         Text("Themes & Bubble", style = MaterialTheme.typography.headlineMedium, color = palette.ink)
-                        Text("Personalize wiwi's look & live 3D bubble", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+                        Text("Custom wallpapers, colors & bubble tools", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
                     }
                 }
             }
 
-            // App Themes Picker
+            // App Themes Picker with unique wallpaper thumbnail previews
             item {
                 FrostedFolderCard(modifier = Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                    Text("App Themes", style = MaterialTheme.typography.titleLarge, color = palette.ink)
+                    Text("App Themes & Backgrounds", style = MaterialTheme.typography.titleLarge, color = palette.ink)
                     Spacer(modifier = Modifier.height(10.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         AppThemePreset.entries.forEach { preset ->
                             val selected = preset == currentTheme
                             val p = paletteForTheme(preset)
+                            val bgRes = themeBackgroundRes(preset)
+                            val previewPainter = if (LocalInspectionMode.current) {
+                                painterResource(bgRes)
+                            } else null
+
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
                                 color = if (selected) p.primarySoft else palette.pill,
@@ -137,22 +179,26 @@ fun ThemesBubbleScreen(
                                     .testTag("theme_preset_${preset.id}")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(12.dp),
+                                    modifier = Modifier.padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    // Mini 4-swatch palette preview
-                                    Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
-                                        listOf(p.canvas, p.primaryMain, p.secondaryMain, p.tertiaryMain).forEach { swatch ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(26.dp)
-                                                    .clip(CircleShape)
-                                                    .background(swatch)
-                                                    .border(1.5.dp, Color.White, CircleShape)
+                                    // Actual theme background thumbnail
+                                    AsyncImage(
+                                        model = bgRes,
+                                        contentDescription = "${preset.displayName} wallpaper preview",
+                                        placeholder = previewPainter,
+                                        error = previewPainter,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .border(
+                                                width = 1.5.dp,
+                                                color = if (selected) p.primaryAccent else Color.White,
+                                                shape = RoundedCornerShape(14.dp)
                                             )
-                                        }
-                                    }
+                                    )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = preset.displayName,
@@ -165,6 +211,17 @@ fun ThemesBubbleScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = if (selected) p.inkMuted else palette.inkMuted
                                         )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            listOf(p.primaryMain, p.secondaryMain, p.tertiaryMain, p.warmMain).forEach { swatch ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(12.dp)
+                                                        .clip(CircleShape)
+                                                        .background(swatch)
+                                                )
+                                            }
+                                        }
                                     }
                                     if (selected) {
                                         Icon(
@@ -175,6 +232,62 @@ fun ThemesBubbleScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Tools in Bubble Picker
+            item {
+                FrostedFolderCard(modifier = Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Tools in Bubble", style = MaterialTheme.typography.titleLarge, color = palette.ink)
+                            Text(
+                                text = "Choose which shortcuts pop out of your 3D bubble (${enabledIds.size} selected)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkMuted
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BubbleTool.entries.forEach { tool ->
+                            val isOn = enabledIds.contains(tool.id)
+                            FilterChip(
+                                selected = isOn,
+                                onClick = {
+                                    val next = if (isOn) {
+                                        if (enabledIds.size > 1) enabledIds - tool.id else enabledIds
+                                    } else {
+                                        enabledIds + tool.id
+                                    }
+                                    // Keep consistent order matching enum declaration
+                                    val ordered = BubbleTool.entries.map { it.id }.filter { it in next }
+                                    onUpdateBubble(bubbleConfig.copy(enabledToolIds = ordered))
+                                },
+                                label = { Text(tool.shortLabel) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = bubbleToolIcon(tool),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = palette.secondarySoft,
+                                    selectedLabelColor = palette.secondaryAccent,
+                                    selectedLeadingIconColor = palette.secondaryAccent
+                                ),
+                                modifier = Modifier.testTag("bubble_tool_toggle_${tool.id}")
+                            )
                         }
                     }
                 }
@@ -206,7 +319,6 @@ fun ThemesBubbleScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Live stage
                     Surface(
                         shape = RoundedCornerShape(24.dp),
                         color = palette.canvas,
@@ -231,7 +343,6 @@ fun ThemesBubbleScreen(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // Color Palette Picker
                     Text("Bubble Glass Color", style = MaterialTheme.typography.titleSmall, color = palette.ink)
                     Spacer(modifier = Modifier.height(8.dp))
                     FlowRow(
@@ -276,7 +387,6 @@ fun ThemesBubbleScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Icon Style Picker
                     Text("Center Charm Icon", style = MaterialTheme.typography.titleSmall, color = palette.ink)
                     Spacer(modifier = Modifier.height(6.dp))
                     FlowRow(
@@ -305,7 +415,6 @@ fun ThemesBubbleScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Size Slider
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -324,7 +433,6 @@ fun ThemesBubbleScreen(
                         modifier = Modifier.testTag("bubble_size_slider")
                     )
 
-                    // Opacity Slider
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween

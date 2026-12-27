@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.example.audio.AmbientSoundState
 import com.example.data.ChecklistItemEntity
 import com.example.data.MoodEntryEntity
 import com.example.ui.components.FrostedFolderCard
@@ -101,10 +103,65 @@ private fun ToolHeader(title: String, subtitle: String, onBack: () -> Unit) {
     }
 }
 
+@Composable
+private fun AmbientSoundQuickBar(
+    ambientState: AmbientSoundState,
+    onTogglePlayPause: () -> Unit,
+    onOpenMixer: () -> Unit
+) {
+    val palette = LocalPetalPalette.current
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = if (ambientState.isPlaying) palette.tertiarySoft.copy(alpha = 0.92f) else palette.card.copy(alpha = 0.92f),
+        border = BorderStroke(
+            1.dp,
+            if (ambientState.isPlaying) palette.tertiaryAccent.copy(alpha = 0.4f) else palette.iconBorder.copy(alpha = 0.2f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onOpenMixer() }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                Icons.Filled.GraphicEq,
+                contentDescription = "Ambient sound mixer",
+                tint = if (ambientState.isPlaying) palette.tertiaryAccent else palette.inkMuted,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (ambientState.isPlaying) "Soundscape playing" else "Add ambient sound",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.ink
+                )
+                Text(
+                    text = ambientState.activeSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.inkMuted
+                )
+            }
+            IconButton(onClick = onTogglePlayPause) {
+                Icon(
+                    imageVector = if (ambientState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (ambientState.isPlaying) "Pause ambient sounds" else "Play ambient sounds",
+                    tint = palette.tertiaryAccent
+                )
+            }
+        }
+    }
+}
+
 // 1. TEA & FOCUS TIMER
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TeaFocusTimerScreen(
+    ambientState: AmbientSoundState,
+    onToggleAmbientPlayPause: () -> Unit,
+    onOpenAmbientSounds: () -> Unit,
     onBack: () -> Unit,
     onTimerFinished: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -196,6 +253,42 @@ fun TeaFocusTimerScreen(
                                 Text("Reset")
                             }
                         }
+                        Spacer(modifier = Modifier.height(14.dp))
+                        // Fine 1-minute stepper (minimum 1 minute)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    running = false
+                                    val newMins = (totalSeconds / 60 - 1).coerceAtLeast(1)
+                                    totalSeconds = newMins * 60
+                                    remainingSeconds = totalSeconds
+                                    selectedLabel = "Custom"
+                                },
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text("-1m")
+                            }
+                            Text(
+                                text = "${totalSeconds / 60} min",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.ink
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    running = false
+                                    val newMins = (totalSeconds / 60 + 1).coerceAtMost(180)
+                                    totalSeconds = newMins * 60
+                                    remainingSeconds = totalSeconds
+                                    selectedLabel = "Custom"
+                                },
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text("+1m")
+                            }
+                        }
                     }
                 }
             }
@@ -207,7 +300,7 @@ fun TeaFocusTimerScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("Mint Tea" to 5, "Stretch" to 10, "Quick Reset" to 15, "Focus" to 25, "Deep Work" to 45)
+                        listOf("Quick" to 1, "Mint Tea" to 3, "Steep" to 5, "Stretch" to 10, "Focus" to 25, "Deep Work" to 45)
                             .forEach { (label, m) ->
                                 FilterChip(
                                     selected = selectedLabel == label,
@@ -226,6 +319,13 @@ fun TeaFocusTimerScreen(
                             }
                     }
                 }
+            }
+            item {
+                AmbientSoundQuickBar(
+                    ambientState = ambientState,
+                    onTogglePlayPause = onToggleAmbientPlayPause,
+                    onOpenMixer = onOpenAmbientSounds
+                )
             }
         }
     }
@@ -455,7 +555,13 @@ fun MoodToolScreen(
 
 // 4. BOX BREATHE 4-4-4-4
 @Composable
-fun BoxBreatheScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun BoxBreatheScreen(
+    ambientState: AmbientSoundState,
+    onToggleAmbientPlayPause: () -> Unit,
+    onOpenAmbientSounds: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val palette = LocalPetalPalette.current
     var running by remember { mutableStateOf(false) }
     var stepIndex by remember { mutableIntStateOf(0) }
@@ -482,55 +588,76 @@ fun BoxBreatheScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
-            modifier = Modifier.fillMaxSize().widthIn(max = 680.dp).padding(16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 680.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             ToolHeader("Box Breathe", "4-4-4-4 calming bubble pacer", onBack)
-            Spacer(modifier = Modifier.height(24.dp))
-            FrostedFolderCard(modifier = Modifier.fillMaxWidth(), contentPadding = 24.dp) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(modifier = Modifier.size(210.dp), contentAlignment = Alignment.Center) {
-                        Glossy3DBubbleSphere(
-                            sizeDp = targetSize,
-                            mainColor = palette.tertiaryMain,
-                            secondaryColor = palette.primarySoft,
-                            rimColor = palette.secondaryMain,
-                            sheenPhase = stepIndex.toFloat(),
-                            icon = Icons.Filled.Spa,
-                            iconTint = palette.ink,
-                            contentDescription = "Breathing bubble"
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = if (running) steps[stepIndex] else "Tap Start to begin",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = palette.ink
-                    )
-                    Text(
-                        text = "Completed cycles: $cycles",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkMuted
-                    )
-                    Spacer(modifier = Modifier.height(18.dp))
-                    Button(
-                        onClick = {
-                            if (!running) {
-                                stepIndex = 0
-                                running = true
-                            } else {
-                                running = false
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.tertiaryAccent),
-                        shape = RoundedCornerShape(18.dp)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(bottom = 84.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                FrostedFolderCard(modifier = Modifier.fillMaxWidth(), contentPadding = 28.dp) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        Text(if (running) "Pause" else "Start Breathing")
+                        Box(modifier = Modifier.size(216.dp), contentAlignment = Alignment.Center) {
+                            Glossy3DBubbleSphere(
+                                sizeDp = targetSize,
+                                mainColor = palette.tertiaryMain,
+                                secondaryColor = palette.primarySoft,
+                                rimColor = palette.secondaryMain,
+                                sheenPhase = stepIndex.toFloat(),
+                                icon = Icons.Filled.Spa,
+                                iconTint = palette.ink,
+                                contentDescription = "Breathing bubble"
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = if (running) steps[stepIndex] else "Tap Start to begin",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = palette.ink,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Completed cycles: $cycles",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkMuted,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Button(
+                            onClick = {
+                                if (!running) {
+                                    stepIndex = 0
+                                    running = true
+                                } else {
+                                    running = false
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.tertiaryAccent),
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Text(if (running) "Pause" else "Start Breathing")
+                        }
                     }
                 }
+            }
+            Box(modifier = Modifier.fillMaxWidth().padding(bottom = 86.dp)) {
+                AmbientSoundQuickBar(
+                    ambientState = ambientState,
+                    onTogglePlayPause = onToggleAmbientPlayPause,
+                    onOpenMixer = onOpenAmbientSounds
+                )
             }
         }
     }

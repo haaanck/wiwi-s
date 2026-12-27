@@ -434,8 +434,8 @@ fun RemindersScreen(
                         TimeStepper(
                             label = "Min",
                             value = minute.toString().padStart(2, '0'),
-                            onDec = { minute = (minute + 55) % 60 },
-                            onInc = { minute = (minute + 5) % 60 }
+                            onDec = { minute = (minute + 59) % 60 },
+                            onInc = { minute = (minute + 1) % 60 }
                         )
                     }
                     Row(

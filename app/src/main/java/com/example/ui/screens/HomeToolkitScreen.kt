@@ -30,10 +30,13 @@ import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SelfImprovement
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Timer
@@ -67,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.audio.AmbientSoundState
 import com.example.data.AppTab
 import com.example.data.CustomToolSlotEntity
 import com.example.data.SpeechLanguage
@@ -83,10 +87,12 @@ import com.example.viewmodel.PetalKitViewModel
 @Composable
 fun HomeToolkitScreen(
     state: PetalKitMainState,
+    ambientState: AmbientSoundState,
     isOverlayBubbleActive: Boolean,
     onOpenTab: (AppTab) -> Unit,
     onOpenSubScreen: (SubScreen) -> Unit,
     onQuickSip: () -> Unit,
+    onToggleAmbientPlayPause: () -> Unit,
     onToggleFloatingBubble: () -> Unit,
     onOpenTranscript: (TranscriptEntity) -> Unit,
     onAddToolSlotRequested: () -> Unit,
@@ -256,7 +262,7 @@ fun HomeToolkitScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Dictate or upload audio across 7 built-in languages including Moroccan Darija.",
+                                text = "Dictate or upload audio in English, Français & Moroccan Darija.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.inkMuted
                             )
@@ -442,6 +448,86 @@ fun HomeToolkitScreen(
                                         .clip(RoundedCornerShape(8.dp)),
                                     color = sleepAccent,
                                     trackColor = palette.card.copy(alpha = 0.72f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Ambient Sounds Quick Peek Card
+            item {
+                val soundsBg = if (palette.isDark) Color(0xFF233840) else Color(0xFFE3F2F2)
+                val soundsAccent = if (palette.isDark) Color(0xFF9ACBD6) else Color(0xFF2E6E7E)
+
+                FrostedFolderCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenSubScreen(SubScreen.SOUNDS) }
+                        .testTag("home_ambient_peek_card"),
+                    containerColor = soundsBg.copy(alpha = 0.9f),
+                    contentPadding = 16.dp
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(palette.card.copy(alpha = 0.85f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.GraphicEq,
+                                contentDescription = "Ambient Sounds",
+                                tint = soundsAccent,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Ambient Sounds",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.ink
+                                )
+                                Text(
+                                    text = if (ambientState.isPlaying) "Playing" else "Offline",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = soundsAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = ambientState.activeSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = soundsAccent,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clickable { onToggleAmbientPlayPause() }
+                                .testTag("home_ambient_play_btn")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (ambientState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (ambientState.isPlaying) "Pause ambient sounds" else "Play ambient sounds",
+                                    tint = if (palette.isDark) palette.canvas else Color.White,
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
                         }

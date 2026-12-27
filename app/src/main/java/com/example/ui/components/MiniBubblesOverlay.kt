@@ -23,19 +23,30 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LocalFlorist
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.SentimentSatisfiedAlt
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +75,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.data.BubbleCustomization
 import com.example.data.BubbleIconStyle
+import com.example.data.BubbleTool
 import com.example.ui.theme.EspressoInk
 import com.example.ui.theme.LocalPetalPalette
 import kotlin.math.roundToInt
@@ -78,6 +90,48 @@ fun bubbleStyleIcon(style: BubbleIconStyle): ImageVector = when (style) {
     BubbleIconStyle.MOON -> Icons.Filled.Bedtime
 }
 
+private fun bubbleToolVector(tool: BubbleTool): ImageVector = when (tool) {
+    BubbleTool.WATER -> Icons.Filled.WaterDrop
+    BubbleTool.VOICE -> Icons.Filled.Mic
+    BubbleTool.SLEEP -> Icons.Filled.Bedtime
+    BubbleTool.REMINDERS -> Icons.Filled.NotificationsActive
+    BubbleTool.TIMER -> Icons.Filled.Timer
+    BubbleTool.CHECKLIST -> Icons.Filled.Checklist
+    BubbleTool.MOOD -> Icons.Filled.SentimentSatisfiedAlt
+    BubbleTool.BREATHE -> Icons.Filled.Air
+    BubbleTool.SPLIT_CALC -> Icons.Filled.Calculate
+    BubbleTool.UNITS -> Icons.Filled.SwapHoriz
+    BubbleTool.SOUNDS -> Icons.Filled.GraphicEq
+    BubbleTool.THEMES -> Icons.Filled.Palette
+    BubbleTool.ADD_SLOT -> Icons.Filled.Add
+}
+
+private data class ToolBubbleColors(
+    val iconTint: Color,
+    val main: Color,
+    val soft: Color
+)
+
+@Composable
+private fun bubbleToolColors(tool: BubbleTool): ToolBubbleColors {
+    val palette = LocalPetalPalette.current
+    return when (tool) {
+        BubbleTool.WATER -> ToolBubbleColors(palette.tertiaryAccent, palette.tertiaryMain, palette.tertiarySoft)
+        BubbleTool.VOICE -> ToolBubbleColors(palette.primaryAccent, palette.primaryMain, palette.primarySoft)
+        BubbleTool.SLEEP -> ToolBubbleColors(Color(0xFF5D4B8A), Color(0xFFC5A8E0), Color(0xFFEDE4F8))
+        BubbleTool.REMINDERS -> ToolBubbleColors(palette.warmAccent, palette.warmMain, palette.warmSoft)
+        BubbleTool.TIMER -> ToolBubbleColors(palette.secondaryAccent, palette.secondaryMain, palette.secondarySoft)
+        BubbleTool.CHECKLIST -> ToolBubbleColors(Color(0xFF4F7A4D), Color(0xFFA9CCA0), Color(0xFFE7F3E2))
+        BubbleTool.MOOD -> ToolBubbleColors(Color(0xFFB35D77), Color(0xFFF0B4C5), Color(0xFFFCE9EE))
+        BubbleTool.BREATHE -> ToolBubbleColors(Color(0xFF3E7887), Color(0xFF9ACBD6), Color(0xFFE1F2F6))
+        BubbleTool.SPLIT_CALC -> ToolBubbleColors(Color(0xFF9A682D), Color(0xFFE8BC82), Color(0xFFFBF0DE))
+        BubbleTool.UNITS -> ToolBubbleColors(Color(0xFF6B5B95), Color(0xFFC2B5DF), Color(0xFFEEEAF7))
+        BubbleTool.SOUNDS -> ToolBubbleColors(Color(0xFF2E6E7E), Color(0xFF9ACBD6), Color(0xFFE0F1F5))
+        BubbleTool.THEMES -> ToolBubbleColors(palette.primaryAccent, Color(0xFFE7B8C8), palette.primarySoft)
+        BubbleTool.ADD_SLOT -> ToolBubbleColors(palette.secondaryAccent, palette.secondaryMain, palette.secondarySoft)
+    }
+}
+
 @Composable
 fun MiniBubblesOverlay(
     customization: BubbleCustomization,
@@ -85,14 +139,9 @@ fun MiniBubblesOverlay(
     todayWaterMl: Int,
     goalWaterMl: Int,
     onToggleExpand: () -> Unit,
-    onQuickSip: () -> Unit,
-    onOpenMic: () -> Unit,
-    onOpenSleep: () -> Unit,
-    onOpenReminders: () -> Unit,
-    onAddToolIdea: () -> Unit,
+    onSelectTool: (BubbleTool) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPetalPalette.current
     val bobTransition = rememberInfiniteTransition(label = "bubble_bob")
     val rawPhase by bobTransition.animateFloat(
         initialValue = 0f,
@@ -112,6 +161,7 @@ fun MiniBubblesOverlay(
         val maxXPx = (with(density) { maxWidth.toPx() } - bubbleSizePx - with(density) { 10.dp.toPx() }).coerceAtLeast(0f)
         val maxYPx = (with(density) { maxHeight.toPx() } - bubbleSizePx - with(density) { 100.dp.toPx() }).coerceAtLeast(0f)
         val minYPx = with(density) { 56.dp.toPx() }
+        val maxMenuHeightDp = (maxHeight - sizeDp - 190.dp).coerceIn(180.dp, 400.dp)
 
         var offsetX by remember(maxXPx) { mutableFloatStateOf(maxXPx) }
         var offsetY by remember(maxYPx) { mutableFloatStateOf((maxYPx * 0.65f).coerceIn(minYPx, maxYPx)) }
@@ -119,6 +169,7 @@ fun MiniBubblesOverlay(
         val onRightSide = offsetX > maxXPx / 2f
         val bobY = if (customization.bobAnimation) sin(phase.toDouble()).toFloat() * with(density) { 3.dp.toPx() } else 0f
         val bp = customization.palette
+        val tools = customization.enabledTools
 
         Box(
             modifier = Modifier
@@ -139,69 +190,33 @@ fun MiniBubblesOverlay(
                     Column(
                         horizontalAlignment = if (onRightSide) Alignment.End else Alignment.Start,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(bottom = 4.dp)
+                        modifier = Modifier
+                            .heightIn(max = maxMenuHeightDp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = 4.dp)
                     ) {
-                        Mini3DActionBubble(
-                            label = "+250ml (${todayWaterMl}/${goalWaterMl})",
-                            icon = Icons.Filled.WaterDrop,
-                            iconTint = palette.tertiaryAccent,
-                            mainColor = palette.tertiaryMain,
-                            secondaryColor = palette.tertiarySoft,
-                            opacity = customization.opacity,
-                            alignRight = onRightSide,
-                            onClick = {
-                                onQuickSip()
-                                onToggleExpand()
-                            },
-                            testTag = "bubble_quick_water"
-                        )
-                        Mini3DActionBubble(
-                            label = "Speech Studio",
-                            icon = Icons.Filled.Mic,
-                            iconTint = palette.primaryAccent,
-                            mainColor = palette.primaryMain,
-                            secondaryColor = palette.primarySoft,
-                            opacity = customization.opacity,
-                            alignRight = onRightSide,
-                            onClick = onOpenMic,
-                            testTag = "bubble_quick_mic"
-                        )
-                        Mini3DActionBubble(
-                            label = "Sleep Garden",
-                            icon = Icons.Filled.Bedtime,
-                            iconTint = Color(0xFF5D4B8A),
-                            mainColor = Color(0xFFC5A8E0),
-                            secondaryColor = Color(0xFFEDE4F8),
-                            opacity = customization.opacity,
-                            alignRight = onRightSide,
-                            onClick = onOpenSleep,
-                            testTag = "bubble_quick_sleep"
-                        )
-                        Mini3DActionBubble(
-                            label = "Reminders",
-                            icon = Icons.Filled.NotificationsActive,
-                            iconTint = palette.warmAccent,
-                            mainColor = palette.warmMain,
-                            secondaryColor = palette.warmSoft,
-                            opacity = customization.opacity,
-                            alignRight = onRightSide,
-                            onClick = onOpenReminders,
-                            testTag = "bubble_quick_reminders"
-                        )
-                        Mini3DActionBubble(
-                            label = "Add Tool Slot",
-                            icon = Icons.Filled.Add,
-                            iconTint = palette.secondaryAccent,
-                            mainColor = palette.secondaryMain,
-                            secondaryColor = palette.secondarySoft,
-                            opacity = customization.opacity,
-                            alignRight = onRightSide,
-                            onClick = {
-                                onToggleExpand()
-                                onAddToolIdea()
-                            },
-                            testTag = "bubble_add_tool"
-                        )
+                        tools.forEach { tool ->
+                            val colors = bubbleToolColors(tool)
+                            val label = if (tool == BubbleTool.WATER) {
+                                "+250ml (${todayWaterMl}/${goalWaterMl})"
+                            } else {
+                                tool.label
+                            }
+                            Mini3DActionBubble(
+                                label = label,
+                                icon = bubbleToolVector(tool),
+                                iconTint = colors.iconTint,
+                                mainColor = colors.main,
+                                secondaryColor = colors.soft,
+                                opacity = customization.opacity,
+                                alignRight = onRightSide,
+                                onClick = {
+                                    onSelectTool(tool)
+                                    onToggleExpand()
+                                },
+                                testTag = "bubble_tool_${tool.id}"
+                            )
+                        }
                     }
                 }
 

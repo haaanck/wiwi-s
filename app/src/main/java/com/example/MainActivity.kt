@@ -40,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,12 +51,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AppTab
+import com.example.data.BubbleTool
 import com.example.data.SubScreen
 import com.example.overlay.FloatingBubbleController
 import com.example.ui.components.CozyBottomNavBar
 import com.example.ui.components.CozyNavRail
 import com.example.ui.components.FloralWallpaperBackground
 import com.example.ui.components.MiniBubblesOverlay
+import com.example.ui.screens.AmbientSoundsScreen
 import com.example.ui.screens.BoxBreatheScreen
 import com.example.ui.screens.ChecklistToolScreen
 import com.example.ui.screens.HomeToolkitScreen
@@ -76,6 +79,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var appViewModel: PetalKitViewModel
     private var pendingOverlayStartAfterPermission = false
+    private var openAddSlotRequestCount by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,6 +96,8 @@ class MainActivity : ComponentActivity() {
             PetalKitTheme(themePreset = state.preferences.themePreset) {
                 PetalKitApp(
                     viewModel = appViewModel,
+                    openAddSlotSignal = openAddSlotRequestCount,
+                    onConsumeAddSlotSignal = { openAddSlotRequestCount = 0 },
                     onRequestOverlayPermission = {
                         pendingOverlayStartAfterPermission = true
                         FloatingBubbleController.openOverlayPermissionSettings(this)
@@ -122,6 +128,12 @@ class MainActivity : ComponentActivity() {
 
     private fun handleBubbleIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.getBooleanExtra(FloatingBubbleController.EXTRA_OPEN_ADD_SLOT, false)) {
+            appViewModel.selectTab(AppTab.HOME)
+            openAddSlotRequestCount++
+            intent.removeExtra(FloatingBubbleController.EXTRA_OPEN_ADD_SLOT)
+            return
+        }
         val subName = intent.getStringExtra(FloatingBubbleController.EXTRA_OPEN_SUBSCREEN)
         if (subName != null) {
             val sub = SubScreen.entries.firstOrNull { it.name == subName }
@@ -140,17 +152,27 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun PetalKitApp(
     viewModel: PetalKitViewModel,
+    openAddSlotSignal: Int,
+    onConsumeAddSlotSignal: () -> Unit,
     onRequestOverlayPermission: () -> Unit
 ) {
     val context = LocalContext.current
     val palette = LocalPetalPalette.current
     val state by viewModel.mainState.collectAsStateWithLifecycle()
     val speechState by viewModel.speechState.collectAsStateWithLifecycle()
+    val ambientState by viewModel.ambientState.collectAsStateWithLifecycle()
     val isOverlayRunning by FloatingBubbleController.isRunning.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showAddToolSlotDialog by remember { mutableStateOf(false) }
     var showOverlayPermissionDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openAddSlotSignal) {
+        if (openAddSlotSignal > 0) {
+            showAddToolSlotDialog = true
+            onConsumeAddSlotSignal()
+        }
+    }
 
     LaunchedEffect(state.preferences.showMiniBubbles) {
         if (state.preferences.showMiniBubbles && FloatingBubbleController.canDrawOverlays(context)) {
@@ -248,6 +270,9 @@ fun PetalKitApp(
                             )
 
                             SubScreen.TIMER -> TeaFocusTimerScreen(
+                                ambientState = ambientState,
+                                onToggleAmbientPlayPause = viewModel::toggleAmbientPlayPause,
+                                onOpenAmbientSounds = { viewModel.openSubScreen(SubScreen.SOUNDS) },
                                 onBack = { viewModel.openSubScreen(null) },
                                 onTimerFinished = viewModel::notifyTimerFinished
                             )
@@ -269,6 +294,9 @@ fun PetalKitApp(
                             )
 
                             SubScreen.BREATHE -> BoxBreatheScreen(
+                                ambientState = ambientState,
+                                onToggleAmbientPlayPause = viewModel::toggleAmbientPlayPause,
+                                onOpenAmbientSounds = { viewModel.openSubScreen(SubScreen.SOUNDS) },
                                 onBack = { viewModel.openSubScreen(null) }
                             )
 
@@ -280,12 +308,26 @@ fun PetalKitApp(
                                 onBack = { viewModel.openSubScreen(null) }
                             )
 
+                            SubScreen.SOUNDS -> AmbientSoundsScreen(
+                                state = ambientState,
+                                onBack = { viewModel.openSubScreen(null) },
+                                onTogglePlayPause = viewModel::toggleAmbientPlayPause,
+                                onToggleLayer = viewModel::toggleAmbientLayer,
+                                onLayerVolumeChange = viewModel::setAmbientLayerVolume,
+                                onMasterVolumeChange = viewModel::setAmbientMasterVolume,
+                                onApplyPreset = viewModel::applyAmbientPreset,
+                                onClearAll = viewModel::clearAmbientLayers,
+                                onSetTimerMinutes = viewModel::setAmbientSleepTimerMinutes
+                            )
+
                             AppTab.HOME -> HomeToolkitScreen(
                                 state = state,
+                                ambientState = ambientState,
                                 isOverlayBubbleActive = isOverlayRunning,
                                 onOpenTab = viewModel::selectTab,
                                 onOpenSubScreen = viewModel::openSubScreen,
                                 onQuickSip = { viewModel.logWater(250) },
+                                onToggleAmbientPlayPause = viewModel::toggleAmbientPlayPause,
                                 onToggleFloatingBubble = {
                                     val currentlyOn = isOverlayRunning ||
                                         (state.preferences.showMiniBubbles && FloatingBubbleController.canDrawOverlays(context))
@@ -308,6 +350,9 @@ fun PetalKitApp(
                                 onToggleSmartPunctuation = viewModel::setSmartPunctuation,
                                 onRefreshPacks = viewModel::refreshOfflinePacks,
                                 onOpenVoiceSettings = viewModel::openVoiceSettings,
+                                onBuildSystemVoiceIntent = viewModel::buildSystemVoiceIntent,
+                                onSystemVoiceResult = viewModel::handleSystemVoiceResult,
+                                onToggleReadAloud = viewModel::toggleReadDraftAloud,
                                 onStartOrStopListening = viewModel::startOrStopListening,
                                 onApplyAlternative = viewModel::applyAlternative,
                                 onDraftTitleChange = viewModel::updateDraftTitle,
@@ -371,11 +416,23 @@ fun PetalKitApp(
                             todayWaterMl = state.todayWaterTotalMl,
                             goalWaterMl = state.preferences.dailyWaterGoalMl,
                             onToggleExpand = viewModel::toggleBubblesExpanded,
-                            onQuickSip = { viewModel.logWater(250) },
-                            onOpenMic = { viewModel.selectTab(AppTab.VOICE) },
-                            onOpenSleep = { viewModel.openSubScreen(SubScreen.SLEEP) },
-                            onOpenReminders = { viewModel.selectTab(AppTab.REMINDERS) },
-                            onAddToolIdea = { showAddToolSlotDialog = true }
+                            onSelectTool = { tool ->
+                                when (tool) {
+                                    BubbleTool.WATER -> viewModel.logWater(250)
+                                    BubbleTool.VOICE -> viewModel.selectTab(AppTab.VOICE)
+                                    BubbleTool.SLEEP -> viewModel.openSubScreen(SubScreen.SLEEP)
+                                    BubbleTool.REMINDERS -> viewModel.selectTab(AppTab.REMINDERS)
+                                    BubbleTool.TIMER -> viewModel.openSubScreen(SubScreen.TIMER)
+                                    BubbleTool.CHECKLIST -> viewModel.openSubScreen(SubScreen.CHECKLIST)
+                                    BubbleTool.MOOD -> viewModel.openSubScreen(SubScreen.MOOD)
+                                    BubbleTool.BREATHE -> viewModel.openSubScreen(SubScreen.BREATHE)
+                                    BubbleTool.SPLIT_CALC -> viewModel.openSubScreen(SubScreen.SPLIT_CALC)
+                                    BubbleTool.UNITS -> viewModel.openSubScreen(SubScreen.UNITS)
+                                    BubbleTool.SOUNDS -> viewModel.openSubScreen(SubScreen.SOUNDS)
+                                    BubbleTool.THEMES -> viewModel.openSubScreen(SubScreen.THEMES)
+                                    BubbleTool.ADD_SLOT -> showAddToolSlotDialog = true
+                                }
+                            }
                         )
                     }
 

@@ -89,7 +89,7 @@ class PetalKitRepository(
         quality: Int,
         note: String
     ): Long {
-        val durationMin = (((wakeTimeMs - bedTimeMs) / 60_000L).toInt()).coerceIn(15, 16 * 60)
+        val durationMin = (((wakeTimeMs - bedTimeMs) / 60_000L).toInt()).coerceIn(1, 16 * 60)
         return db.sleepLogDao().insert(
             SleepLogEntity(
                 dayKey = dayKeyFor(wakeTimeMs),
