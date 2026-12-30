@@ -70,15 +70,18 @@
         else node.setAttribute(k, String(v));
       });
     }
-    if (children) {
-      (Array.isArray(children) ? children : [children]).forEach((child) => {
-        if (child === null || child === undefined || child === false) return;
-        if (typeof child === "string" || typeof child === "number") {
-          node.appendChild(document.createTextNode(String(child)));
-        } else {
-          node.appendChild(child);
-        }
-      });
+    function appendChildSafe(parent, child) {
+      if (child === null || child === undefined || child === false) return;
+      if (Array.isArray(child)) {
+        child.forEach((item) => appendChildSafe(parent, item));
+      } else if (typeof child === "string" || typeof child === "number") {
+        parent.appendChild(document.createTextNode(String(child)));
+      } else {
+        parent.appendChild(child);
+      }
+    }
+    if (children !== null && children !== undefined && children !== false) {
+      appendChildSafe(node, children);
     }
     return node;
   }
@@ -162,6 +165,9 @@
       selectedLangId: "ENGLISH",
       arabicVariant: "ar-MA",
       smartPunctuation: true,
+      whisperLang: "auto", // auto | en | fr | ar
+      whisperModelId: "onnx-community/whisper-tiny",
+      whisperTimestamps: false,
       waterReminderEnabled: false,
       waterReminderIntervalMin: 60,
       lastWaterReminderFiredMs: 0,
@@ -211,18 +217,21 @@
     } catch (_) {}
   }
 
-  // Ephemeral UI state
-  let activeTab = "home"; // home | voice | water | reminders
-  let activeSub = null;   // sleep | sounds | themes | timer | checklist | mood | breathe | split_calc | units
+  // Ephemeral UI state — open directly on Audio-to-Text upload studio!
+  let activeTab = "voice"; // voice | home | water | reminders
+  let activeSub = null;    // sleep | sounds | themes | timer | checklist | mood | breathe | split_calc | units
   let bubbleExpanded = false;
   let draftTitle = "";
   let draftText = "";
   let editingTranscriptId = null;
   let speechSearch = "";
   let speechFilterLang = "";
+  let uploadedAudioFile = null;
   let uploadedAudioUrl = null;
   let uploadedAudioName = "";
+  let uploadedAudioSize = 0;
   let uploadedAudioSpeed = 1;
+  let whisperChunks = [];
   let audioEl = null;
 
   // Tea timer state
@@ -409,8 +418,8 @@
   // ---- Navigation Render ----
   function renderNav() {
     const tabs = [
+      { id: "voice", label: "Audio→Text", icon: "upload" },
       { id: "home", label: "Toolkit", icon: "home" },
-      { id: "voice", label: "Speech", icon: "mic" },
       { id: "water", label: "Water", icon: "drop" },
       { id: "reminders", label: "Chimes", icon: "bell" }
     ];
@@ -497,20 +506,20 @@
         ])
       ]),
 
-      // Speech Studio Hero
-      el("div", { class: "card card-pink", style: "cursor:pointer;", onclick: () => navigateTab("voice") }, [
+      // Direct Audio-to-Text Upload Hero
+      el("div", { class: "card upload-hero", style: "cursor:pointer;", onclick: () => navigateTab("voice") }, [
         el("div", { class: "row", style: "gap:14px;" }, [
           el("div", {
-            style: "width:64px;height:64px;border-radius:20px;background:var(--card-solid);display:flex;align-items:center;justify-content:center;color:var(--primary-accent);flex-shrink:0;"
-          }, iconSvg("mic", 30)),
+            style: "width:64px;height:64px;border-radius:20px;background:var(--tertiary-accent);display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0;"
+          }, iconSvg("upload", 30)),
           el("div", { style: "flex:1;" }, [
-            el("h2", { class: "section-title", text: "Speech Studio" }),
-            el("p", { class: "muted", text: "Live voice-to-text in English, Français & Moroccan Darija + Arabizi converter." }),
+            el("h2", { class: "section-title", text: "Audio File → Text" }),
+            el("p", { class: "muted", text: "Upload MP3, WAV, M4A, OGG & transcribe directly in English, Français & Darija/Arabic." }),
             el("div", { style: "margin-top:8px;" }, [
               el("button", {
-                class: "btn btn-primary",
+                class: "btn btn-tertiary",
                 onclick: (e) => { e.stopPropagation(); navigateTab("voice"); }
-              }, [iconSvg("mic"), "Open Mic & Upload"])
+              }, [iconSvg("upload"), "Upload & Transcribe"])
             ])
           ])
         ])
@@ -629,20 +638,146 @@
     ]);
   }
 
-  // ---- SPEECH STUDIO ----
+  // ---- AUDIO → TEXT & SPEECH STUDIO ----
+  const whisper = window.WiwiWhisper ? window.WiwiWhisper.controller : null;
+
+  function formatTimestamp(sec) {
+    if (typeof sec !== "number" || !isFinite(sec) || sec < 0) return "0:00";
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return m + ":" + String(s).padStart(2, "0");
+  }
+
+  function formatFileSize(bytes) {
+    if (!bytes) return "";
+    if (bytes < 1048576) return Math.max(1, Math.round(bytes / 1024)) + " KB";
+    return (bytes / 1048576).toFixed(1) + " MB";
+  }
+
+  function updateWhisperLiveUI() {
+    if (!whisper || activeTab !== "voice" || activeSub) return false;
+    const box = document.getElementById("whisper-progress-box");
+    const statusEl = document.getElementById("whisper-status-text");
+    const detailEl = document.getElementById("whisper-detail-text");
+    const fillEl = document.getElementById("whisper-progress-fill");
+    const errBox = document.getElementById("whisper-error-box");
+    const errText = document.getElementById("whisper-error-text");
+    const runBtn = document.getElementById("whisper-run-btn");
+    const cancelBtn = document.getElementById("whisper-cancel-btn");
+    if (!box || !statusEl || !fillEl) return false;
+
+    const showBox = whisper.isRunning || whisper.phase === "done" || Boolean(whisper.statusText);
+    box.style.display = showBox ? "flex" : "none";
+    statusEl.textContent = whisper.statusText || "";
+    if (detailEl) {
+      detailEl.textContent = whisper.progressDetail || (whisper.phase === "downloading" ? whisper.progressPct + "%" : "");
+    }
+    const indet = whisper.isRunning && (whisper.phase === "decoding" || whisper.phase === "transcribing");
+    fillEl.className = "progress-fill" + (indet ? " indeterminate" : "");
+    if (!indet) {
+      fillEl.style.width = (whisper.phase === "done" ? 100 : whisper.progressPct) + "%";
+    }
+
+    if (errBox && errText) {
+      errBox.style.display = whisper.errorText ? "block" : "none";
+      errText.textContent = whisper.errorText || "";
+    }
+    if (runBtn) {
+      runBtn.style.display = whisper.isRunning ? "none" : "inline-flex";
+    }
+    if (cancelBtn) {
+      cancelBtn.style.display = whisper.isRunning ? "inline-flex" : "none";
+    }
+    return true;
+  }
+
+  function renderChunksInto(container, activeCtrl) {
+    if (!container) return;
+    container.textContent = "";
+    if (!whisperChunks.length) {
+      container.style.display = "none";
+      return;
+    }
+    container.style.display = "flex";
+    container.appendChild(el("span", { class: "muted", style: "font-weight:700;", text: "Timestamped segments (tap to jump):" }));
+    const isRtl = state.whisperLang === "ar" || getSelectedLang().rtl;
+    whisperChunks.forEach((c) => {
+      const startSec = c.timestamp && typeof c.timestamp[0] === "number" ? c.timestamp[0] : 0;
+      const endSec = c.timestamp && typeof c.timestamp[1] === "number" ? c.timestamp[1] : null;
+      const range = endSec !== null ? formatTimestamp(startSec) + "–" + formatTimestamp(endSec) : formatTimestamp(startSec);
+      container.appendChild(el("button", {
+        class: "chunk-row",
+        style: "width:100%;text-align:" + (isRtl ? "right" : "left") + ";",
+        onclick: () => {
+          if (activeCtrl) {
+            try { activeCtrl.currentTime = startSec; activeCtrl.play().catch(() => {}); } catch (_) {}
+          }
+        }
+      }, [
+        el("span", { class: "chunk-time", text: range }),
+        el("span", { class: isRtl ? "rtl" : "", style: "flex:1;", text: c.text })
+      ]));
+    });
+  }
+
+  if (whisper) {
+    whisper.onUpdate = () => {
+      updateWhisperLiveUI();
+    };
+    whisper.onComplete = (text, chunks) => {
+      whisperChunks = Array.isArray(chunks) ? chunks : [];
+      if (text) {
+        const targetLangId = state.whisperLang === "fr" ? "FRENCH" : (state.whisperLang === "ar" ? "DARIJA" : (state.whisperLang === "en" ? "ENGLISH" : state.selectedLangId));
+        if (state.whisperLang !== "auto") {
+          state.selectedLangId = targetLangId;
+          saveState();
+        }
+        const polished = state.smartPunctuation ? window.WiwiSpeech.polishText(text, targetLangId) : text;
+        draftText = polished;
+        const draft = document.getElementById("speech-draft-area");
+        if (draft) {
+          draft.value = draftText;
+          draft.className = "textarea" + (targetLangId === "DARIJA" ? " rtl" : "");
+        }
+        const chunksWrap = document.getElementById("whisper-chunks-box");
+        const activeCtrl = document.getElementById("uploaded-audio-ctrl");
+        if (chunksWrap) renderChunksInto(chunksWrap, activeCtrl);
+        showToast("Audio transcribed directly!");
+      } else {
+        showToast("No speech detected in this audio file.");
+      }
+      updateWhisperLiveUI();
+    };
+  }
+
+  function handleAudioFileSelected(f) {
+    if (!f) return;
+    if (uploadedAudioUrl) URL.revokeObjectURL(uploadedAudioUrl);
+    uploadedAudioFile = f;
+    uploadedAudioUrl = URL.createObjectURL(f);
+    uploadedAudioName = f.name || "audio-file";
+    uploadedAudioSize = f.size || 0;
+    whisperChunks = [];
+    if (!draftTitle) draftTitle = uploadedAudioName.replace(/\.[^.]+$/, "");
+    if (whisper && !whisper.isRunning) {
+      whisper.phase = "idle";
+      whisper.errorText = "";
+      whisper.statusText = "";
+      whisper.progressPct = 0;
+    }
+    showToast("Loaded \"" + uploadedAudioName + "\"");
+    render();
+  }
+
   function renderSpeech() {
     const lang = getSelectedLang();
-    const filtered = state.transcripts.filter((n) => {
-      const mLang = !speechFilterLang || n.langId === speechFilterLang;
-      const q = speechSearch.trim().toLowerCase();
-      const mQ = !q || n.title.toLowerCase().includes(q) || n.text.toLowerCase().includes(q);
-      return mLang && mQ;
-    });
+    const isRtlEditor = lang.rtl || state.whisperLang === "ar";
+    const whisperModels = window.WiwiWhisper ? window.WiwiWhisper.MODELS : [];
 
     const draftArea = el("textarea", {
       id: "speech-draft-area",
-      class: "textarea" + (lang.rtl ? " rtl" : ""),
-      placeholder: lang.rtl ? "النص غادي يبان هنا…" : "Your spoken or typed transcript appears here…",
+      class: "textarea" + (isRtlEditor ? " rtl" : ""),
+      placeholder: isRtlEditor ? "النص غادي يبان هنا بعد ما ترفع الأوديو أو تهضر…" : "Upload an audio file above or dictate below — your transcript appears here…",
       value: draftText,
       oninput: (e) => { draftText = e.target.value; }
     });
@@ -658,168 +793,249 @@
 
     const fileInput = el("input", {
       type: "file",
-      accept: "audio/*",
+      accept: "audio/*,.mp3,.wav,.m4a,.ogg,.opus,.webm,.aac,.flac,.mp4",
       style: "display:none;",
       onchange: (e) => {
         const f = e.target.files && e.target.files[0];
-        if (!f) return;
-        if (uploadedAudioUrl) URL.revokeObjectURL(uploadedAudioUrl);
-        uploadedAudioUrl = URL.createObjectURL(f);
-        uploadedAudioName = f.name;
-        if (!draftTitle) draftTitle = f.name.replace(/\.[^.]+$/, "");
-        if (audioEl) {
-          audioEl.src = uploadedAudioUrl;
-        }
-        showToast("Loaded \"" + f.name + "\"");
-        render();
+        handleAudioFileSelected(f);
       }
     });
 
+    const startDirectTranscription = () => {
+      if (!uploadedAudioFile) {
+        fileInput.click();
+        return;
+      }
+      if (!whisper) {
+        showToast("Direct AI transcriber failed to load — refresh the page.");
+        return;
+      }
+      whisperChunks = [];
+      const cw = document.getElementById("whisper-chunks-box");
+      if (cw) cw.style.display = "none";
+      whisper.transcribeFile(uploadedAudioFile, {
+        modelId: state.whisperModelId || "onnx-community/whisper-tiny",
+        language: state.whisperLang === "auto" ? null : state.whisperLang,
+        returnTimestamps: Boolean(state.whisperTimestamps),
+        preferGpu: false
+      });
+    };
+
+    let audioCtrl = null;
     let audioPlayerNode = null;
     if (uploadedAudioUrl) {
-      if (!audioEl || audioEl.src !== uploadedAudioUrl) {
-        audioEl = new Audio(uploadedAudioUrl);
-        audioEl.playbackRate = uploadedAudioSpeed;
-      }
-      const ctrl = el("audio", { src: uploadedAudioUrl, controls: true, style: "width:100%;margin-top:8px;" });
-      ctrl.playbackRate = uploadedAudioSpeed;
-      audioPlayerNode = el("div", { class: "note-item", style: "margin-top:10px;" }, [
+      audioCtrl = el("audio", {
+        id: "uploaded-audio-ctrl",
+        src: uploadedAudioUrl,
+        controls: true,
+        preload: "metadata",
+        playsinline: "",
+        style: "width:100%;margin-top:8px;"
+      });
+      audioCtrl.playbackRate = uploadedAudioSpeed;
+      const speedBtns = [];
+      [0.75, 1, 1.25, 1.5, 2].forEach((sp) => {
+        const b = el("button", {
+          class: "chip" + (uploadedAudioSpeed === sp ? " active" : ""),
+          onclick: () => {
+            uploadedAudioSpeed = sp;
+            audioCtrl.playbackRate = sp;
+            speedBtns.forEach(([val, btn]) => {
+              btn.className = "chip" + (val === sp ? " active" : "");
+            });
+          }
+        }, sp + "×");
+        speedBtns.push([sp, b]);
+      });
+
+      audioPlayerNode = el("div", { class: "note-item stack", style: "margin-top:4px;" }, [
         el("div", { class: "row-between" }, [
-          el("strong", { text: uploadedAudioName, style: "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" }),
+          el("div", { style: "min-width:0;flex:1;" }, [
+            el("div", { style: "font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;", text: uploadedAudioName }),
+            uploadedAudioSize ? el("div", { class: "muted", style: "font-size:11px;", text: formatFileSize(uploadedAudioSize) }) : null
+          ]),
           el("button", {
             class: "chip",
             onclick: () => {
+              if (whisper && whisper.isRunning) whisper.cancel();
+              audioCtrl.pause();
               URL.revokeObjectURL(uploadedAudioUrl);
               uploadedAudioUrl = null;
+              uploadedAudioFile = null;
               uploadedAudioName = "";
+              uploadedAudioSize = 0;
+              whisperChunks = [];
               audioEl = null;
               render();
             }
           }, "Remove")
         ]),
-        ctrl,
-        el("div", { class: "row wrap", style: "margin-top:8px;" }, [
+        audioCtrl,
+        el("div", { class: "wrap" }, [
+          speedBtns.map(([, b]) => b),
           el("button", {
-            class: "btn btn-tertiary",
+            class: "chip",
             onclick: () => {
-              ctrl.play().catch(() => {});
+              fileInput.click();
+            }
+          }, [iconSvg("upload", 14), "Replace"])
+        ]),
+        el("button", {
+          id: "whisper-run-btn",
+          class: "btn btn-tertiary btn-lg",
+          style: "display:" + (whisper && whisper.isRunning ? "none" : "inline-flex") + ";",
+          onclick: startDirectTranscription
+        }, [iconSvg("spark"), "Transcribe Audio File"]),
+        el("button", {
+          id: "whisper-cancel-btn",
+          class: "btn btn-outline btn-lg",
+          style: "display:" + (whisper && whisper.isRunning ? "inline-flex" : "none") + ";",
+          onclick: () => { if (whisper) whisper.cancel(); }
+        }, [iconSvg("stop"), "Cancel Transcription"]),
+        el("div", {
+          id: "whisper-progress-box",
+          class: "ai-progress-box",
+          style: "display:" + (whisper && (whisper.isRunning || whisper.phase === "done" || whisper.statusText) ? "flex" : "none") + ";"
+        }, [
+          el("div", { class: "row-between" }, [
+            el("strong", { id: "whisper-status-text", style: "font-size:13px;", text: whisper ? whisper.statusText : "" }),
+            el("span", { id: "whisper-detail-text", class: "muted", style: "font-size:12px;", text: whisper ? (whisper.progressDetail || (whisper.phase === "downloading" ? whisper.progressPct + "%" : "")) : "" })
+          ]),
+          el("div", { class: "progress-track" }, [
+            el("div", {
+              id: "whisper-progress-fill",
+              class: "progress-fill" + (whisper && whisper.isRunning && (whisper.phase === "decoding" || whisper.phase === "transcribing") ? " indeterminate" : ""),
+              style: "width:" + (whisper ? (whisper.phase === "done" ? 100 : whisper.progressPct) : 0) + "%;"
+            })
+          ])
+        ]),
+        el("div", {
+          id: "whisper-error-box",
+          class: "card-warm",
+          style: "padding:10px 12px;border-radius:14px;font-size:13px;display:" + (whisper && whisper.errorText ? "block" : "none") + ";"
+        }, [
+          el("span", { id: "whisper-error-text", text: whisper ? whisper.errorText : "" })
+        ]),
+        el("div", { class: "row-between", style: "padding-top:2px;" }, [
+          el("span", { class: "muted", style: "font-size:11px;", text: "Backup mic mode (volume up):" }),
+          el("button", {
+            class: "chip",
+            onclick: () => {
+              audioCtrl.play().catch(() => {});
               if (!speech.isListening) {
                 speech.start(getActiveLocale(), lang.id, state.smartPunctuation);
               }
-              showToast("Playing & listening — turn volume up!");
+              showToast("Playing & listening with mic!");
             }
-          }, [iconSvg("mic"), "Play & Listen"]),
-          [0.75, 1, 1.25, 1.5].map((sp) => el("button", {
-            class: "chip" + (uploadedAudioSpeed === sp ? " active" : ""),
-            onclick: () => {
-              uploadedAudioSpeed = sp;
-              ctrl.playbackRate = sp;
-              render();
-            }
-          }, sp + "×"))
+          }, [iconSvg("mic", 14), "Play & Listen"])
         ])
       ]);
     }
 
+    const dropzone = el("div", {
+      class: "dropzone",
+      role: "button",
+      tabindex: "0",
+      "aria-label": "Upload audio file to transcribe",
+      onclick: () => fileInput.click(),
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); } }
+    }, [
+      el("div", { class: "dropzone-icon" }, iconSvg("upload", 28)),
+      el("strong", { style: "font-size:16px;", text: uploadedAudioUrl ? "Pick another audio file" : "Tap to upload an audio file" }),
+      el("span", { class: "muted", style: "font-size:12px;", text: "MP3, WAV, M4A, OGG, WhatsApp Opus, WebM • Transcribes silently & stays private in your browser" })
+    ]);
+    dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) handleAudioFileSelected(f);
+    });
+
+    const chunksBox = el("div", { id: "whisper-chunks-box", class: "stack", style: "display:none;" });
+    renderChunksInto(chunksBox, audioCtrl);
+
     return el("div", null, [
       el("div", { class: "top-bar" }, [
         el("div", null, [
-          el("h1", { style: "margin:0;font-size:26px;font-weight:800;", text: "Speech Studio" }),
-          el("p", { class: "muted", text: "English • Français • الدارجة المغربية" })
+          el("h1", { style: "margin:0;font-size:25px;font-weight:800;", text: "Audio → Text" }),
+          el("p", { class: "muted", text: "Direct file upload AI • English • Français • Darija" })
         ]),
-        el("span", { class: "badge " + (speech.supported ? "" : "badge-warm") }, speech.supported ? "Voice Ready" : "Check Browser")
+        el("button", {
+          class: "icon-btn",
+          "aria-label": "Open Toolkit",
+          onclick: () => navigateTab("home")
+        }, iconSvg("home"))
       ]),
 
-      // Language selector
-      el("div", { class: "card" }, [
-        el("div", { class: "row-between", style: "margin-bottom:8px;" }, [
-          el("strong", { text: "Language" }),
-          el("span", { class: "muted", text: getActiveLocale() })
+      // #1 FIRST CHOICE HERO — Direct Audio File Transcription (Whisper AI)
+      el("div", { class: "card upload-hero stack" }, [
+        el("div", { class: "row-between" }, [
+          el("div", null, [
+            el("h2", { class: "section-title", text: "Upload Audio → Text" }),
+            el("p", { class: "muted", text: "Works silently on phones & desktop (no speaker loop)" })
+          ]),
+          el("span", { class: "badge" }, "Direct AI")
         ]),
-        el("div", { class: "lang-grid" }, window.WiwiSpeech.LANGUAGES.map((l) =>
+
+        // Language picker for transcription
+        el("div", { class: "wrap" }, [
+          [["auto", "Auto-Detect"], ["en", "English"], ["fr", "Français"], ["ar", "Darija / AR"]].map(([code, label]) =>
+            el("button", {
+              class: "chip" + (state.whisperLang === code ? " active-green" : ""),
+              onclick: () => {
+                state.whisperLang = code;
+                if (code === "en") state.selectedLangId = "ENGLISH";
+                else if (code === "fr") state.selectedLangId = "FRENCH";
+                else if (code === "ar") state.selectedLangId = "DARIJA";
+                saveState();
+                render();
+              }
+            }, label)
+          )
+        ]),
+
+        // Model selector
+        el("div", { class: "model-grid" }, whisperModels.map((m) =>
           el("button", {
-            class: "lang-btn" + (l.id === state.selectedLangId ? " active" : ""),
+            class: "model-btn" + (state.whisperModelId === m.id ? " active" : ""),
             onclick: () => {
-              if (speech.isListening) speech.stop();
-              state.selectedLangId = l.id;
+              state.whisperModelId = m.id;
               saveState();
               render();
             }
           }, [
-            el("strong", { text: l.label }),
-            el("span", { text: l.id === "DARIJA" ? state.arabicVariant : l.nativeLabel })
+            el("strong", { text: m.label }),
+            el("span", { text: m.sizeLabel })
           ])
         )),
-        state.selectedLangId === "DARIJA" ? el("div", { class: "wrap", style: "margin-top:10px;" }, [
-          [["ar-MA", "Morocco"], ["ar-DZ", "Algeria"], ["ar-TN", "Tunisia"], ["ar-SA", "Standard AR"]].map(([code, name]) =>
-            el("button", {
-              class: "chip" + (state.arabicVariant === code ? " active-green" : ""),
-              onclick: () => {
-                if (speech.isListening) speech.stop();
-                state.arabicVariant = code;
-                saveState();
-                render();
-              }
-            }, name + " (" + code + ")")
-          )
-        ]) : null
-      ]),
 
-      // Mic Orb
-      el("div", { class: "card" }, [
-        el("div", { class: "mic-stage" }, [
-          el("div", { id: "speech-mic-ring", class: "mic-ring" + (speech.isListening ? " listening" : "") }, [
-            el("button", {
-              id: "speech-mic-orb",
-              class: "mic-orb" + (speech.isListening ? " listening" : ""),
-              "aria-label": speech.isListening ? "Stop dictation" : "Start voice-to-text",
-              onclick: () => {
-                if (speech.isListening) speech.stop();
-                else speech.start(getActiveLocale(), lang.id, state.smartPunctuation);
-              }
-            }, iconSvg(speech.isListening ? "stop" : "mic"))
-          ]),
-          el("div", {
-            id: "speech-status-text",
-            style: "font-weight:700;text-align:center;color:" + (speech.isListening ? "var(--primary-accent)" : "var(--ink-muted)") + ";",
-            text: speech.isListening ? "Listening in " + lang.nativeLabel + "…" : lang.hint
-          }),
-          el("div", {
-            id: "speech-partial-box",
-            class: "note-item" + (lang.rtl ? " rtl" : ""),
-            style: "width:100%;background:var(--primary-soft);display:" + (speech.partialText ? "block" : "none") + ";",
-            text: speech.partialText || ""
-          }),
-          el("div", {
-            id: "speech-error-box",
-            class: "card-warm",
-            style: "width:100%;padding:10px 12px;border-radius:14px;font-size:13px;display:" + (speech.errorMessage ? "block" : "none") + ";"
-          }, [
-            el("div", { class: "row-between" }, [
-              el("span", { id: "speech-error-text", text: speech.errorMessage || "" }),
-              el("button", { class: "icon-btn", "aria-label": "Dismiss", onclick: () => { speech.errorMessage = ""; updateSpeechLiveUI(); } }, iconSvg("close", 16))
-            ])
-          ])
-        ])
-      ]),
-
-      // Upload Audio
-      el("div", { class: "card card-blue" }, [
-        el("div", { class: "row-between" }, [
-          el("div", null, [
-            el("h3", { class: "card-title", text: "Upload Audio" }),
-            el("p", { class: "muted", text: "Play & listen hands-free with your mic" })
-          ]),
-          el("button", { class: "btn btn-tertiary", onclick: () => fileInput.click() }, [iconSvg("upload"), "Choose File"]),
-          fileInput
+        // Timestamps toggle
+        el("div", { class: "switch-row", style: "padding:2px 0;" }, [
+          el("span", { class: "muted", style: "font-size:13px;font-weight:700;", text: "Include clickable timestamps" }),
+          el("button", {
+            class: "switch" + (state.whisperTimestamps ? " on" : ""),
+            "aria-label": "Toggle timestamps",
+            onclick: () => { state.whisperTimestamps = !state.whisperTimestamps; saveState(); render(); }
+          })
         ]),
-        audioPlayerNode
+
+        fileInput,
+        !uploadedAudioUrl ? dropzone : null,
+        audioPlayerNode,
+        el("p", { class: "muted", style: "font-size:11px;text-align:center;", text: "First run downloads the AI model once into your browser cache. After that, audio files stay 100% on your device & work offline." })
       ]),
 
-      // Transcript Editor
+      // Transcript Editor (right underneath upload hero!)
       el("div", { class: "card stack" }, [
+        el("div", { class: "row-between" }, [
+          el("h3", { class: "card-title", text: "Transcript" }),
+          el("span", { class: "muted", style: "font-size:12px;", text: getActiveLocale() })
+        ]),
         titleInput,
         draftArea,
+        chunksBox,
         el("div", {
           id: "speech-alts-box",
           class: "wrap",
@@ -839,7 +1055,7 @@
             class: "btn btn-secondary",
             onclick: () => {
               const body = draftText.trim();
-              if (!body) { showToast("Speak or type a note first."); return; }
+              if (!body) { showToast("Transcribe an audio file or type a note first."); return; }
               const t = draftTitle.trim() || body.split(/\s+/).slice(0, 5).join(" ");
               if (editingTranscriptId) {
                 state.transcripts = state.transcripts.map((n) => n.id === editingTranscriptId ? { ...n, title: t, text: body, langId: lang.id } : n);
@@ -850,6 +1066,7 @@
               }
               draftTitle = "";
               draftText = "";
+              whisperChunks = [];
               editingTranscriptId = null;
               saveState();
               render();
@@ -904,10 +1121,81 @@
           }, iconSvg("download")),
           draftText || draftTitle ? el("button", {
             class: "btn btn-outline",
-            onclick: () => { draftTitle = ""; draftText = ""; editingTranscriptId = null; render(); }
+            onclick: () => { draftTitle = ""; draftText = ""; whisperChunks = []; editingTranscriptId = null; render(); }
           }, "Clear") : null
         ])
       ]),
+
+      // Live Microphone Dictation (secondary option)
+      el("div", { class: "card stack" }, [
+        el("div", { class: "row-between" }, [
+          el("h3", { class: "card-title", text: "Live Microphone Dictation" }),
+          el("span", { class: "badge " + (speech.supported ? "badge-pink" : "badge-warm") }, speech.supported ? "Mic Ready" : "Use Chrome")
+        ]),
+        el("div", { class: "lang-grid" }, window.WiwiSpeech.LANGUAGES.map((l) =>
+          el("button", {
+            class: "lang-btn" + (l.id === state.selectedLangId ? " active" : ""),
+            onclick: () => {
+              if (speech.isListening) speech.stop();
+              state.selectedLangId = l.id;
+              saveState();
+              render();
+            }
+          }, [
+            el("strong", { text: l.label }),
+            el("span", { text: l.id === "DARIJA" ? state.arabicVariant : l.nativeLabel })
+          ])
+        )),
+        state.selectedLangId === "DARIJA" ? el("div", { class: "wrap" }, [
+          [["ar-MA", "Morocco"], ["ar-DZ", "Algeria"], ["ar-TN", "Tunisia"], ["ar-SA", "Standard AR"]].map(([code, name]) =>
+            el("button", {
+              class: "chip" + (state.arabicVariant === code ? " active-green" : ""),
+              onclick: () => {
+                if (speech.isListening) speech.stop();
+                state.arabicVariant = code;
+                saveState();
+                render();
+              }
+            }, name + " (" + code + ")")
+          )
+        ]) : null,
+        el("div", { class: "mic-stage" }, [
+          el("div", { id: "speech-mic-ring", class: "mic-ring" + (speech.isListening ? " listening" : "") }, [
+            el("button", {
+              id: "speech-mic-orb",
+              class: "mic-orb" + (speech.isListening ? " listening" : ""),
+              "aria-label": speech.isListening ? "Stop dictation" : "Start voice-to-text",
+              onclick: () => {
+                if (speech.isListening) speech.stop();
+                else speech.start(getActiveLocale(), lang.id, state.smartPunctuation);
+              }
+            }, iconSvg(speech.isListening ? "stop" : "mic"))
+          ]),
+          el("div", {
+            id: "speech-status-text",
+            style: "font-weight:700;text-align:center;color:" + (speech.isListening ? "var(--primary-accent)" : "var(--ink-muted)") + ";",
+            text: speech.isListening ? "Listening in " + lang.nativeLabel + "…" : lang.hint
+          }),
+          el("div", {
+            id: "speech-partial-box",
+            class: "note-item" + (lang.rtl ? " rtl" : ""),
+            style: "width:100%;background:var(--primary-soft);display:" + (speech.partialText ? "block" : "none") + ";",
+            text: speech.partialText || ""
+          }),
+          el("div", {
+            id: "speech-error-box",
+            class: "card-warm",
+            style: "width:100%;padding:10px 12px;border-radius:14px;font-size:13px;display:" + (speech.errorMessage ? "block" : "none") + ";"
+          }, [
+            el("div", { class: "row-between" }, [
+              el("span", { id: "speech-error-text", text: speech.errorMessage || "" }),
+              el("button", { class: "icon-btn", "aria-label": "Dismiss", onclick: () => { speech.errorMessage = ""; updateSpeechLiveUI(); } }, iconSvg("close", 16))
+            ])
+          ])
+        ])
+      ]),
+
+      // (Duplicate Transcript Editor removed — moved right under Upload hero above)
 
       // Saved Notes
       (() => {
@@ -1893,22 +2181,31 @@
     const main = document.getElementById("app-main");
     main.textContent = "";
 
-    let view;
-    if (activeSub === "sleep") view = renderSleep();
-    else if (activeSub === "sounds") view = renderSounds();
-    else if (activeSub === "themes") view = renderThemes();
-    else if (activeSub === "timer") view = renderTimer();
-    else if (activeSub === "checklist") view = renderChecklist();
-    else if (activeSub === "mood") view = renderMood();
-    else if (activeSub === "breathe") view = renderBreathe();
-    else if (activeSub === "split_calc") view = renderSplit();
-    else if (activeSub === "units") view = renderUnits();
-    else if (activeTab === "voice") view = renderSpeech();
-    else if (activeTab === "water") view = renderWater();
-    else if (activeTab === "reminders") view = renderReminders();
-    else view = renderHome();
+    try {
+      let view;
+      if (activeSub === "sleep") view = renderSleep();
+      else if (activeSub === "sounds") view = renderSounds();
+      else if (activeSub === "themes") view = renderThemes();
+      else if (activeSub === "timer") view = renderTimer();
+      else if (activeSub === "checklist") view = renderChecklist();
+      else if (activeSub === "mood") view = renderMood();
+      else if (activeSub === "breathe") view = renderBreathe();
+      else if (activeSub === "split_calc") view = renderSplit();
+      else if (activeSub === "units") view = renderUnits();
+      else if (activeTab === "voice") view = renderSpeech();
+      else if (activeTab === "water") view = renderWater();
+      else if (activeTab === "reminders") view = renderReminders();
+      else view = renderHome();
 
-    main.appendChild(view);
+      main.appendChild(view);
+    } catch (err) {
+      console.error("Render error:", err);
+      main.appendChild(el("div", { class: "card stack" }, [
+        el("h2", { class: "section-title", text: "Something hiccuped" }),
+        el("p", { class: "muted", text: String(err && err.message ? err.message : err) }),
+        el("button", { class: "btn btn-primary", onclick: () => navigateTab("home") }, "Back to Toolkit")
+      ]));
+    }
     renderBubble();
   }
 

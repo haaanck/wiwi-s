@@ -1,10 +1,12 @@
-const CACHE_NAME = "wiwis-web-v1";
+const CACHE_NAME = "wiwis-web-v3";
 const ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./ambient.js",
   "./speech.js",
+  "./whisper-client.js",
+  "./whisper-worker.js",
   "./app.js",
   "./icon.svg",
   "./manifest.webmanifest"
@@ -26,7 +28,19 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  const reqUrl = new URL(event.request.url);
+  // Let Transformers.js / Hugging Face / jsDelivr handle their own model cache directly
+  if (reqUrl.origin !== self.location.origin) return;
+
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    fetch(event.request)
+      .then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() => caches.match(event.request))
   );
 });
