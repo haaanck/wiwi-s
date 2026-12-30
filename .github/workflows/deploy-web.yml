@@ -1,4 +1,4 @@
-name: "Deploy wiwi's Web to GitHub Pages"
+name: "Update wiwi's Website"
 
 on:
   push:
@@ -15,11 +15,11 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
-  deploy:
-    name: Deploy Web App
+  verify-and-deploy:
+    name: Verify & Deploy Website
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -27,6 +27,32 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify web files & JavaScript syntax
+        shell: bash
+        run: |
+          test -f web/index.html
+          test -f web/styles.css
+          test -f web/app.js
+          test -f web/ambient.js
+          test -f web/speech.js
+          test -f web/whisper-client.js
+          test -f web/whisper-worker.js
+          test -f web/sw.js
+          test -f web/manifest.webmanifest
+          test -f web/icon.svg
+          node --check web/ambient.js
+          node --check web/speech.js
+          node --check web/whisper-client.js
+          node --check web/app.js
+          node --check web/sw.js
+          node --input-type=module --check < web/whisper-worker.js
+          echo "All web assets and JavaScript files passed checks."
 
       - name: Set up GitHub Pages
         uses: actions/configure-pages@v5
