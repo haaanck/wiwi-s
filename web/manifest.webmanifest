@@ -1,0 +1,17 @@
+{
+  "name": "wiwi's — Cozy Toolkit",
+  "short_name": "wiwi's",
+  "description": "Cozy toolkit for voice-to-text (English, French & Moroccan Darija), water tracking, sleep, ambient sounds, reminders, and quick utilities.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#FAF6EC",
+  "theme_color": "#EEA6B9",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

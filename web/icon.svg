@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192">
+  <rect width="192" height="192" rx="44" fill="#F0EAD4"/>
+  <!-- Soft botanical leaf -->
+  <path d="M96 34 C138 42, 152 84, 134 126 C118 156, 76 158, 56 130 C40 100, 56 44, 96 34 Z" fill="#93B652" stroke="#6E8E36" stroke-width="5"/>
+  <!-- Center vein -->
+  <path d="M96 54 Q92 98 88 154" fill="none" stroke="#FAF6EC" stroke-width="5" stroke-linecap="round"/>
+  <path d="M93 84 Q112 76 122 68" fill="none" stroke="#FAF6EC" stroke-width="4" stroke-linecap="round"/>
+  <path d="M91 108 Q72 100 64 90" fill="none" stroke="#FAF6EC" stroke-width="4" stroke-linecap="round"/>
+  <path d="M90 124 Q108 116 118 108" fill="none" stroke="#FAF6EC" stroke-width="4" stroke-linecap="round"/>
+  <!-- Blush blossom bud -->
+  <circle cx="132" cy="60" r="14" fill="#EEA6B9" stroke="#C86D88" stroke-width="3"/>
+  <circle cx="132" cy="60" r="5" fill="#F1AE5D"/>
+  <!-- Sky dewdrop -->
+  <path d="M62 66 C70 78, 70 90, 62 90 C54 90, 54 78, 62 66 Z" fill="#9AC3D9" stroke="#4D8099" stroke-width="3"/>
+</svg>
